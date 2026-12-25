@@ -445,85 +445,96 @@ export class CozyShopScene {
   }
 
   _buildCatPens() {
-    // Right-side wooden Display Cat Shelf facing DIRECTLY toward the player camera (+Z)!
+    // Open-front Display Cat Shelf facing directly toward the player — zero front posts blocking cats!
     const shelfGroup = new THREE.Group();
-    shelfGroup.position.set(2.95, 0, -0.25);
-    shelfGroup.rotation.y = -0.22;
-    const woodMat = flatMat(0xc9966b, 0.82);
-    const woodDarkMat = flatMat(0xa87850, 0.86);
+    shelfGroup.position.set(2.9, 0, -0.35);
+    shelfGroup.rotation.y = -0.14;
+    const woodMat = flatMat(0xd4a47a, 0.8);
+    const woodDarkMat = flatMat(0xb07f55, 0.85);
+    const backPanelMat = flatMat(0xfff6ea, 0.9); // bright cream backdrop so ALL 8 cats pop clearly!
 
-    [-1.65, 0, 1.65].forEach((xOff) => {
-      const postF = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.38, 0.14), woodDarkMat);
-      postF.position.set(xOff, 1.19, 0.52);
-      postF.castShadow = true;
-      shelfGroup.add(postF);
-      const postB = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.38, 0.14), woodDarkMat);
-      postB.position.set(xOff, 1.19, -0.52);
+    // Bright cream backdrop panel behind the shelf
+    const backPanel = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.55, 0.12), backPanelMat);
+    backPanel.position.set(0, 1.28, -0.58);
+    backPanel.receiveShadow = true;
+    shelfGroup.add(backPanel);
+
+    // Back-only support posts (NO front posts blocking the view of the cats!)
+    [-1.82, 1.82].forEach((xOff) => {
+      const postB = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.6, 0.18), woodDarkMat);
+      postB.position.set(xOff, 1.3, -0.52);
       postB.castShadow = true;
       shelfGroup.add(postB);
     });
 
-    const lowerPlank = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.14, 1.24), woodMat);
-    lowerPlank.position.set(0, 0.56, 0);
+    // Lower wide wooden shelf plank (2 cats side by side)
+    const lowerPlank = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.14, 1.22), woodMat);
+    lowerPlank.position.set(0, 0.42, 0);
     lowerPlank.castShadow = true;
     lowerPlank.receiveShadow = true;
     shelfGroup.add(lowerPlank);
 
-    const upperPlank = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.14, 1.24), woodMat);
-    upperPlank.position.set(0, 1.76, 0);
+    // Upper wide wooden shelf plank (1 base + 1 unlockable 4th cat)
+    const upperPlank = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.14, 1.22), woodMat);
+    upperPlank.position.set(0, 1.66, 0);
     upperPlank.castShadow = true;
     upperPlank.receiveShadow = true;
     shelfGroup.add(upperPlank);
 
-    const topBar = new THREE.Mesh(new THREE.BoxGeometry(3.65, 0.1, 1.32), flatMat(0xf5e2c9));
-    topBar.position.set(0, 2.42, 0);
+    // Soft cream top awning + warm shelf display light so dark/black cats shine clearly!
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(3.92, 0.12, 1.36), flatMat(0xffe7cf));
+    topBar.position.set(0, 2.56, 0.04);
     shelfGroup.add(topBar);
+
+    const shelfLight = new THREE.PointLight(0xfff6e0, 1.15, 7.5);
+    shelfLight.position.set(0, 2.25, 0.9);
+    shelfGroup.add(shelfLight);
 
     this.scene.add(shelfGroup);
     shelfGroup.updateMatrixWorld(true);
 
     const localSlots = [
-      new THREE.Vector3(-0.82, 0.63, 0.04),
-      new THREE.Vector3(0.82, 0.63, 0.04),
-      new THREE.Vector3(-0.82, 1.83, 0.04),
-      new THREE.Vector3(0.82, 1.83, 0.04),
+      new THREE.Vector3(-0.92, 0.49, 0.06),
+      new THREE.Vector3(0.92, 0.49, 0.06),
+      new THREE.Vector3(-0.92, 1.73, 0.06),
+      new THREE.Vector3(0.92, 1.73, 0.06),
     ];
-    const cushionColors = [0xffc7c7, 0xffe4a1, 0xbde6d5, 0xd4c6f5];
+    const cushionColors = [0xffcfd2, 0xffe8a3, 0xc1edd9, 0xdccff7];
 
     localSlots.forEach((lpos, idx) => {
       const pen = new THREE.Group();
       pen.position.copy(lpos);
 
       const rim = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.54, 0.58, 0.16, 16),
+        new THREE.CylinderGeometry(0.56, 0.6, 0.14, 18),
         flatMat(0xdca87e)
       );
-      rim.position.y = 0.08;
+      rim.position.y = 0.07;
       rim.castShadow = true;
       rim.receiveShadow = true;
       pen.add(rim);
 
       const cushion = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.46, 0.5, 0.13, 16),
+        new THREE.CylinderGeometry(0.49, 0.52, 0.12, 18),
         flatMat(cushionColors[idx % cushionColors.length])
       );
-      cushion.position.y = 0.14;
+      cushion.position.y = 0.13;
       cushion.receiveShadow = true;
       pen.add(cushion);
 
       const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(0.64, 0.055, 8, 24),
+        new THREE.TorusGeometry(0.66, 0.055, 8, 24),
         new THREE.MeshBasicMaterial({ color: 0xffd166 })
       );
       ring.rotation.x = Math.PI * 0.5;
-      ring.position.y = 0.06;
+      ring.position.y = 0.05;
       ring.visible = false;
       pen.add(ring);
 
       pen.visible = idx < 3;
       shelfGroup.add(pen);
 
-      const worldAnchor = lpos.clone().add(new THREE.Vector3(0, 0.19, 0));
+      const worldAnchor = lpos.clone().add(new THREE.Vector3(0, 0.18, 0));
       shelfGroup.localToWorld(worldAnchor);
 
       this.penSlots.push({
@@ -631,11 +642,11 @@ export class CozyShopScene {
       }
     } else {
       if (isPortrait) {
-        this.camPosTarget.set(0.65, 5.6, 12.6);
-        this.camLookTarget.set(0.55, 1.15, -0.35);
+        this.camPosTarget.set(0.85, 5.2, 13.4);
+        this.camLookTarget.set(0.75, 1.15, -0.35);
       } else {
-        this.camPosTarget.set(0.55, 4.15, 9.6);
-        this.camLookTarget.set(0.55, 1.15, -0.35);
+        this.camPosTarget.set(0.75, 3.85, 10.2);
+        this.camLookTarget.set(0.75, 1.15, -0.35);
       }
     }
   }
@@ -678,8 +689,11 @@ export class CozyShopScene {
   update(dt, time) {
     const px = this.mode === 'overview' ? this.pivotX * 0.32 : this.pivotX * 0.08;
     const py = this.mode === 'overview' ? this.pivotY * 0.16 : 0;
+    // Cozy realistic camera breathing sway
+    const idleSwayX = Math.sin(time * 0.55) * 0.06;
+    const idleSwayY = Math.cos(time * 0.42) * 0.03;
 
-    const desiredPos = this.camPosTarget.clone().add(new THREE.Vector3(px, py, 0));
+    const desiredPos = this.camPosTarget.clone().add(new THREE.Vector3(px + idleSwayX, py + idleSwayY, 0));
     const lerpSpeed = 1 - Math.exp(-dt * 4.5);
     this.camPosCurrent.lerp(desiredPos, lerpSpeed);
     this.camLookCurrent.lerp(this.camLookTarget, lerpSpeed);
