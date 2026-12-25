@@ -1,0 +1,906 @@
+import * as THREE from 'three';
+import { PlayablesSDK } from './sdk.js';
+import {
+  CAT_BREEDS,
+  CUSTOMER_ARCHETYPES,
+  UPGRADE_DEFS,
+  createDefaultState,
+  mergeSavedState,
+  getUpgradeCost,
+  getBreedById,
+} from './gameState.js';
+import { sound } from './audio.js';
+import {
+  createCatModel,
+  attachGroomingMess,
+  clearGroomingMess,
+  updateCatAnimation,
+  createCustomerModel,
+  createToolModels,
+} from './models.js';
+import { CozyShopScene } from './scene.js';
+
+const RING_CIRCUMFERENCE = 2 * Math.PI * 26;
+const GROOM_TIME_BONUS_MAX = 32; // seconds
+
+class CozyCatShopGame {
+  constructor() {
+    this.canvas = document.getElementById('game-canvas');
+    this.shopScene = new CozyShopScene(this.canvas);
+    this.tools = createToolModels();
+    Object.values(this.tools).forEach((t) => this.shopScene.scene.add(t));
+
+    this.state = createDefaultState();
+    this.started = false;
+    this.paused = false;
+    this.shopOpen = false;
+    this.clock = new THREE.Clock();
+    this.elapsed = 0;
+
+    // Raycasting & pointer tracking
+    this.raycaster = new THREE.Raycaster();
+    this.pointerNDC = new THREE.Vector2();
+    this.pointerDown = false;
+    this.groomPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -1.65);
+    this.toolWorldPos = new THREE.Vector3(0, 2.1, 2.0);
+    this.lastScrubPos = new THREE.Vector3();
+
+    // Active customer & phase
+    // phases: 'idle' | 'walk_in' | 'groom' | 'adopt' | 'celebrate' | 'walk_out'
+    this.phase = 'idle';
+    this.phaseTimer = 0;
+    this.customer = null;
+    this.groomCat = null;
+    this.groomStep = 'spray'; // 'spray' | 'dropper' | 'brush'
+    this.groomElapsed = 0;
+    this.eyeProgress = 0;
+    this.pendingNextTimer = 0;
+    this.penLabelEls = new Map();
+
+    // DOM refs
+    this.el = {
+      startOverlay: document.getElementById('start-overlay'),
+      playBtn: document.getElementById('play-btn'),
+      hud: document.getElementById('hud'),
+      coinCount: document.getElementById('coin-count'),
+      muteBtn: document.getElementById('mute-btn'),
+      muteIcon: document.getElementById('mute-icon'),
+      shopBtn: document.getElementById('shop-btn'),
+      shopModal: document.getElementById('shop-modal'),
+      closeShopBtn: document.getElementById('close-shop-btn'),
+      upgradesList: document.getElementById('upgrades-list'),
+      pauseOverlay: document.getElementById('pause-overlay'),
+      resumeBtn: document.getElementById('resume-btn'),
+      groomingUI: document.getElementById('grooming-ui'),
+      groomStepIcon: document.getElementById('groom-step-icon'),
+      groomStepText: document.getElementById('groom-step-text'),
+      groomTimerFill: document.getElementById('groom-timer-fill'),
+      toolSpray: document.getElementById('tool-spray'),
+      toolDropper: document.getElementById('tool-dropper'),
+      toolBrush: document.getElementById('tool-brush'),
+      thoughtBubble: document.getElementById('thought-bubble'),
+      thoughtContent: document.getElementById('thought-content'),
+      eyeProgress: document.getElementById('eye-progress'),
+      eyeRingFill: document.getElementById('eye-ring-fill'),
+      penLabels: document.getElementById('pen-labels'),
+      floatingFX: document.getElementById('floating-fx'),
+      adoptionBadge: document.getElementById('adoption-badge'),
+      adoptionDot: document.getElementById('adoption-dot'),
+      adoptionLabel: document.getElementById('adoption-label'),
+      resultToast: document.getElementById('result-toast'),
+      resultStars: document.getElementById('result-stars'),
+      resultCoins: document.getElementById('result-coins'),
+    };
+
+    this._init();
+  }
+
+  async _init() {
+    PlayablesSDK.init();
+    const saved = await PlayablesSDK.loadData();
+    if (saved) {
+      this.state = mergeSavedState(saved);
+    }
+
+    sound.setMuted(PlayablesSDK.isMuted());
+    this._updateMuteIcon();
+
+    this.shopScene.applyUpgrades(this.state.upgrades);
+    this._populateAllPens(true);
+    this._updateHUD();
+    this._renderUpgrades();
+    this._bindEvents();
+
+    // Render first frame immediately for Playables firstFrameReady
+    this.shopScene.render();
+    PlayablesSDK.firstFrameReady();
+
+    this._animate();
+  }
+
+  _bindEvents() {
+    window.addEventListener('resize', () => this.shopScene.resize());
+
+    // Tab backgrounding pause/resume
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this._setPaused(true);
+      } else if (this.started && !PlayablesSDK.isPaused()) {
+        this._setPaused(false);
+      }
+    });
+
+    PlayablesSDK.onPause(() => this._setPaused(true));
+    PlayablesSDK.onResume(() => {
+      if (this.started && !document.hidden) this._setPaused(false);
+    });
+    PlayablesSDK.onAudioChange((muted) => {
+      sound.setMuted(muted);
+      this._updateMuteIcon();
+    });
+
+    this.el.playBtn.addEventListener('click', () => {
+      sound.unlock();
+      sound.playPop(620);
+      this.started = true;
+      this.el.startOverlay.classList.add('hidden');
+      this.el.hud.classList.remove('hidden');
+      PlayablesSDK.gameReady();
+      this._spawnNextCustomer();
+    });
+
+    this.el.resumeBtn.addEventListener('click', () => {
+      sound.unlock();
+      sound.playPop(540);
+      PlayablesSDK.setPaused(false);
+      this._setPaused(false);
+    });
+
+    this.el.muteBtn.addEventListener('click', () => {
+      sound.unlock();
+      const muted = PlayablesSDK.toggleMute();
+      sound.setMuted(muted);
+      this._updateMuteIcon();
+      if (!muted) sound.playPop(580);
+    });
+
+    this.el.shopBtn.addEventListener('click', () => {
+      sound.unlock();
+      sound.playPop(520);
+      this.shopOpen = true;
+      this._renderUpgrades();
+      this.el.shopModal.classList.remove('hidden');
+    });
+
+    this.el.closeShopBtn.addEventListener('click', () => {
+      sound.playPop(420);
+      this.shopOpen = false;
+      this.el.shopModal.classList.add('hidden');
+    });
+
+    this.el.shopModal.addEventListener('click', (e) => {
+      if (e.target === this.el.shopModal) {
+        this.shopOpen = false;
+        this.el.shopModal.classList.add('hidden');
+      }
+    });
+
+    // Tool dock buttons (auto-advance guides player, clicking also lets user focus current step)
+    [this.el.toolSpray, this.el.toolDropper, this.el.toolBrush].forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sound.unlock();
+        if (this.phase !== 'groom') return;
+        const tool = btn.dataset.tool;
+        if (tool === this.groomStep) {
+          sound.playPop(640);
+          this._pulseToolHint();
+        }
+      });
+    });
+
+    // Pointer events for mouse & touch
+    this.canvas.addEventListener('pointerdown', (e) => this._onPointerDown(e));
+    window.addEventListener('pointermove', (e) => this._onPointerMove(e));
+    window.addEventListener('pointerup', () => this._onPointerUp());
+    window.addEventListener('pointercancel', () => this._onPointerUp());
+  }
+
+  _setPaused(paused) {
+    this.paused = paused;
+    if (paused) {
+      sound.suspend();
+      this.el.pauseOverlay.classList.remove('hidden');
+    } else {
+      sound.resume();
+      this.el.pauseOverlay.classList.add('hidden');
+      this.clock.getDelta();
+    }
+  }
+
+  _updateMuteIcon() {
+    this.el.muteIcon.textContent = PlayablesSDK.isMuted() ? '🔇' : '🔊';
+  }
+
+  _updateHUD() {
+    this.el.coinCount.textContent = Math.floor(this.state.coins);
+  }
+
+  _save() {
+    PlayablesSDK.saveData(this.state);
+    PlayablesSDK.sendScore(this.state.totalEarned);
+  }
+
+  _renderUpgrades() {
+    this.el.upgradesList.innerHTML = '';
+    UPGRADE_DEFS.forEach((def) => {
+      const level = this.state.upgrades[def.id] || 0;
+      const isMax = !def.repeatable && level >= def.maxLevel;
+      const cost = getUpgradeCost(def, this.state);
+
+      const item = document.createElement('div');
+      item.className = 'upgrade-item';
+
+      const levelText =
+        def.maxLevel > 1
+          ? `Lv ${level}/${def.maxLevel}`
+          : level > 0
+          ? 'Owned'
+          : '';
+
+      item.innerHTML = `
+        <div class="upgrade-meta">
+          <div class="upgrade-icon">${def.icon}</div>
+          <div class="upgrade-text">
+            <div class="upgrade-name">${def.name} ${levelText ? `<small style="color:#8c6a5a">(${levelText})</small>` : ''}</div>
+            <div class="upgrade-desc">${def.desc}</div>
+          </div>
+        </div>
+      `;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `upgrade-buy-btn${isMax ? ' owned' : ''}`;
+      if (isMax) {
+        btn.textContent = '✓ Max';
+        btn.disabled = true;
+      } else {
+        btn.textContent = `🪙 ${cost}`;
+        btn.disabled = this.state.coins < cost;
+        btn.addEventListener('click', () => this._buyUpgrade(def));
+      }
+
+      item.appendChild(btn);
+      this.el.upgradesList.appendChild(item);
+    });
+  }
+
+  _buyUpgrade(def) {
+    sound.unlock();
+    const level = this.state.upgrades[def.id] || 0;
+    const isMax = !def.repeatable && level >= def.maxLevel;
+    const cost = getUpgradeCost(def, this.state);
+    if (isMax || this.state.coins < cost) return;
+
+    this.state.coins -= cost;
+    this.state.upgrades[def.id] = level + 1;
+    sound.playSuccess();
+
+    this.shopScene.applyUpgrades(this.state.upgrades);
+    if (def.id === 'extraPen') {
+      this._populateAllPens(false);
+    }
+
+    this._updateHUD();
+    this._renderUpgrades();
+    this._save();
+  }
+
+  _populateAllPens(initial = false) {
+    const activeBreeds = this.shopScene.penSlots
+      .filter((s) => s.cat)
+      .map((s) => s.breedId);
+
+    this.shopScene.penSlots.forEach((slot, idx) => {
+      if (!slot.unlocked || slot.cat) return;
+      // Pick a distinct breed if possible
+      const available = CAT_BREEDS.filter((b) => !activeBreeds.includes(b.id));
+      const pool = available.length > 0 ? available : CAT_BREEDS;
+      const breed = initial ? CAT_BREEDS[idx % CAT_BREEDS.length] : pool[Math.floor(Math.random() * pool.length)];
+      this._spawnCatInPen(slot, breed);
+      activeBreeds.push(breed.id);
+    });
+  }
+
+  _spawnCatInPen(slot, breed) {
+    if (slot.cat) {
+      this.shopScene.scene.remove(slot.cat);
+    }
+    const cat = createCatModel(breed, { mood: 'happy' });
+    cat.position.copy(slot.catAnchor);
+    cat.rotation.y = -0.65;
+    cat.scale.setScalar(0.84);
+    cat.userData.penIndex = slot.index;
+    this.shopScene.scene.add(cat);
+    slot.cat = cat;
+    slot.breedId = breed.id;
+    slot.respawnTimer = 0;
+
+    // Create/refresh label element
+    let tag = this.penLabelEls.get(slot.index);
+    if (!tag) {
+      tag = document.createElement('div');
+      tag.className = 'pen-tag';
+      this.el.penLabels.appendChild(tag);
+      this.penLabelEls.set(slot.index, tag);
+    }
+    tag.textContent = `${breed.emoji} ${breed.name.split(' ')[0]}`;
+  }
+
+  _pickCustomerType() {
+    const type = this.state.nextType;
+    this.state.nextType = type === 'groom' ? 'adopt' : 'groom';
+    // Only give 'adopt' if at least one pen has a cat
+    if (type === 'adopt' && !this.shopScene.penSlots.some((s) => s.unlocked && s.cat)) {
+      return 'groom';
+    }
+    return type;
+  }
+
+  _spawnNextCustomer() {
+    if (this.customer?.mesh) {
+      this.shopScene.scene.remove(this.customer.mesh);
+    }
+    const archetype =
+      CUSTOMER_ARCHETYPES[this.state.customersServed % CUSTOMER_ARCHETYPES.length];
+    const type = this._pickCustomerType();
+
+    let wantedBreed = null;
+    if (type === 'adopt') {
+      const filled = this.shopScene.penSlots.filter((s) => s.unlocked && s.cat);
+      const pick = filled[Math.floor(Math.random() * filled.length)];
+      wantedBreed = getBreedById(pick.breedId);
+    } else {
+      wantedBreed = CAT_BREEDS[Math.floor(Math.random() * CAT_BREEDS.length)];
+    }
+
+    const mesh = createCustomerModel(archetype);
+    mesh.position.copy(this.shopScene.anchors.customerEntry);
+    mesh.rotation.y = Math.PI * 0.25;
+    this.shopScene.scene.add(mesh);
+
+    this.customer = {
+      type,
+      archetype,
+      wantedBreed,
+      mesh,
+      walkT: 0,
+    };
+
+    this.phase = 'walk_in';
+    this._hideAllModeUI();
+  }
+
+  _hideAllModeUI() {
+    this.el.groomingUI.classList.add('hidden');
+    this.el.adoptionBadge.classList.add('hidden');
+    this.el.thoughtBubble.classList.add('hidden');
+    this.el.eyeProgress.classList.add('hidden');
+    this.tools.spray.visible = false;
+    this.tools.dropper.visible = false;
+    this.tools.brush.visible = false;
+    this.tools.carrier.visible = false;
+    this.shopScene.penSlots.forEach((s) => (s.ring.visible = false));
+  }
+
+  _startCustomerInteraction() {
+    if (!this.customer) return;
+
+    if (this.customer.type === 'groom') {
+      this.phase = 'groom';
+      this.groomElapsed = 0;
+      this.eyeProgress = 0;
+      this.groomStep = 'spray';
+
+      // Put messy cat on the grooming table
+      if (this.groomCat) {
+        this.shopScene.scene.remove(this.groomCat);
+      }
+      this.groomCat = createCatModel(this.customer.wantedBreed, { mood: 'grumpy' });
+      this.groomCat.position.copy(this.shopScene.anchors.groomTableTop);
+      this.groomCat.scale.setScalar(1.06);
+      const dirtCount = 5;
+      const pestCount = 4;
+      attachGroomingMess(this.groomCat, dirtCount, pestCount);
+      this.shopScene.scene.add(this.groomCat);
+
+      sound.playMeow(false);
+      this.shopScene.setCameraMode('groom');
+      this.el.groomingUI.classList.remove('hidden');
+      this._updateToolDock();
+      this._showThought('🛁', 'Groom!');
+    } else {
+      this.phase = 'adopt';
+      this.shopScene.setCameraMode('overview');
+      const b = this.customer.wantedBreed;
+      this._showThought(
+        `<span class="thought-cat-swatch" style="background:${b.swatch}">${b.emoji}</span>`,
+        ''
+      );
+      this.el.adoptionDot.style.background = b.swatch;
+      this.el.adoptionLabel.textContent = `Tap ${b.name}`;
+      this.el.adoptionBadge.classList.remove('hidden');
+      this.tools.carrier.position.copy(this.shopScene.anchors.carrierSpot);
+      this.tools.carrier.visible = true;
+
+      // Highlight matching pen rings
+      this.shopScene.penSlots.forEach((slot) => {
+        slot.ring.visible = Boolean(slot.unlocked && slot.cat && slot.breedId === b.id);
+      });
+    }
+  }
+
+  _showThought(iconHTML, label) {
+    this.el.thoughtContent.innerHTML = label ? `<span>${iconHTML}</span><span>${label}</span>` : iconHTML;
+    this.el.thoughtBubble.classList.remove('hidden');
+  }
+
+  _updateToolDock() {
+    const order = ['spray', 'dropper', 'brush'];
+    const curIdx = order.indexOf(this.groomStep);
+    const map = {
+      spray: this.el.toolSpray,
+      dropper: this.el.toolDropper,
+      brush: this.el.toolBrush,
+    };
+
+    order.forEach((key, idx) => {
+      const btn = map[key];
+      btn.classList.toggle('active', idx === curIdx);
+      btn.classList.toggle('done', idx < curIdx);
+      btn.classList.toggle('locked', idx > curIdx);
+    });
+
+    // Update step counter pill
+    if (!this.groomCat) return;
+    const st = this.groomCat.userData.catState;
+    if (this.groomStep === 'spray') {
+      const total = st.pests.length;
+      const done = st.pests.filter((f) => !f.userData.alive).length;
+      this.el.groomStepIcon.textContent = '🧴';
+      this.el.groomStepText.textContent = `${done} / ${total}`;
+      this.el.eyeProgress.classList.add('hidden');
+    } else if (this.groomStep === 'dropper') {
+      this.el.groomStepIcon.textContent = '💧';
+      this.el.groomStepText.textContent = `${Math.round(this.eyeProgress * 100)}%`;
+      this.el.eyeProgress.classList.remove('hidden');
+      const offset = RING_CIRCUMFERENCE * (1 - this.eyeProgress);
+      this.el.eyeRingFill.style.strokeDashoffset = `${offset}`;
+    } else {
+      const total = st.dirtPatches.length;
+      const done = st.dirtPatches.filter((p) => p.userData.progress >= 1).length;
+      this.el.groomStepIcon.textContent = '🪮';
+      this.el.groomStepText.textContent = `${done} / ${total}`;
+      this.el.eyeProgress.classList.add('hidden');
+    }
+
+    // Show matching 3D tool
+    this.tools.spray.visible = this.groomStep === 'spray' && this.pointerDown;
+    this.tools.dropper.visible = this.groomStep === 'dropper' && this.pointerDown;
+    this.tools.brush.visible = this.groomStep === 'brush' && this.pointerDown;
+  }
+
+  _pulseToolHint() {
+    this.shopScene.spawnParticles(
+      this.shopScene.anchors.groomTableTop.clone().add(new THREE.Vector3(0, 0.9, 0)),
+      0xffe28a,
+      8,
+      1.2,
+      0.9
+    );
+  }
+
+  _onPointerDown(e) {
+    if (!this.started || this.paused || this.shopOpen) return;
+    sound.unlock();
+    this._updatePointerNDC(e);
+    this.pointerDown = true;
+
+    if (this.phase === 'groom') {
+      this._updateToolWorldPos();
+      this.lastScrubPos.copy(this.toolWorldPos);
+      this._applyGroomTool(0.08, true);
+      this._updateToolDock();
+    } else if (this.phase === 'adopt') {
+      this._tryAdoptPen();
+    }
+  }
+
+  _onPointerMove(e) {
+    this._updatePointerNDC(e);
+    this.shopScene.setCameraPivot(this.pointerNDC.x, this.pointerNDC.y);
+
+    if (!this.pointerDown || this.paused || this.shopOpen) return;
+    if (this.phase === 'groom') {
+      this._updateToolWorldPos();
+      this._applyGroomTool(0.04, false);
+    }
+  }
+
+  _onPointerUp() {
+    this.pointerDown = false;
+    this.tools.spray.visible = false;
+    this.tools.dropper.visible = false;
+    this.tools.brush.visible = false;
+  }
+
+  _updatePointerNDC(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  }
+
+  _updateToolWorldPos() {
+    this.raycaster.setFromCamera(this.pointerNDC, this.shopScene.camera);
+    const hit = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(this.groomPlane, hit)) {
+      this.toolWorldPos.copy(hit);
+    }
+    const activeTool =
+      this.groomStep === 'spray'
+        ? this.tools.spray
+        : this.groomStep === 'dropper'
+        ? this.tools.dropper
+        : this.tools.brush;
+    activeTool.position.copy(this.toolWorldPos);
+    activeTool.position.y += 0.12;
+    activeTool.position.z += 0.28;
+  }
+
+  _applyGroomTool(dt, isTap) {
+    if (!this.groomCat) return;
+    const st = this.groomCat.userData.catState;
+    const ray = this.raycaster.ray;
+    const sprayBonus = 1 + (this.state.upgrades.sprayRadius || 0) * 0.28;
+    const brushBonus = 1 + (this.state.upgrades.brushSpeed || 0) * 0.45;
+
+    if (this.groomStep === 'spray') {
+      sound.playSpray();
+      this.shopScene.spawnParticles(this.toolWorldPos, 0xbef5e4, 2, 1.1, 0.85);
+
+      let remaining = 0;
+      const hitRadius = 0.46 * sprayBonus;
+      st.pests.forEach((fly) => {
+        if (!fly.userData.alive) return;
+        const flyWorld = new THREE.Vector3();
+        fly.getWorldPosition(flyWorld);
+        if (ray.distanceToPoint(flyWorld) < hitRadius || flyWorld.distanceTo(this.toolWorldPos) < hitRadius * 1.15) {
+          fly.userData.alive = false;
+          fly.visible = false;
+          this.shopScene.spawnParticles(flyWorld, 0xffffff, 8, 1.8, 0.9);
+          sound.playPop(760);
+          this._spawnFloatPop(flyWorld, '✨');
+        } else {
+          remaining++;
+        }
+      });
+
+      this._updateToolDock();
+      if (remaining === 0) {
+        this.groomStep = 'dropper';
+        st.mood = 'watery';
+        sound.playPop(680);
+        this._updateToolDock();
+      }
+    } else if (this.groomStep === 'dropper') {
+      // Check proximity to cat's eyes in world space
+      const eyeCenter = new THREE.Vector3();
+      st.headGroup.getWorldPosition(eyeCenter);
+      eyeCenter.z += 0.26;
+      const dist = ray.distanceToPoint(eyeCenter);
+
+      if (dist < 0.72) {
+        sound.playDropper();
+        this.eyeProgress = Math.min(1, this.eyeProgress + dt * 0.95);
+        if (Math.random() < 0.35) {
+          this.shopScene.spawnParticles(eyeCenter, 0x8be0ff, 2, 1.2, 0.75);
+        }
+        this._updateToolDock();
+
+        if (this.eyeProgress >= 1) {
+          st.eyeDrops.forEach((d) => (d.visible = false));
+          st.mood = 'neutral';
+          this.shopScene.spawnParticles(eyeCenter, 0xfff3a1, 14, 2.0, 1.0);
+          sound.playSuccess();
+          this.groomStep = 'brush';
+          this._updateToolDock();
+        }
+      }
+    } else if (this.groomStep === 'brush') {
+      const moveDist = this.toolWorldPos.distanceTo(this.lastScrubPos);
+      this.lastScrubPos.copy(this.toolWorldPos);
+      const scrubPower = (isTap ? 0.34 : Math.max(0.06, moveDist * 1.15)) * brushBonus;
+      if (moveDist > 0.02 || isTap) {
+        sound.playScrub();
+      }
+
+      let remaining = 0;
+      st.dirtPatches.forEach((patch) => {
+        if (patch.userData.progress >= 1) return;
+        const pWorld = new THREE.Vector3();
+        patch.getWorldPosition(pWorld);
+        if (ray.distanceToPoint(pWorld) < 0.56) {
+          patch.userData.progress = Math.min(1, patch.userData.progress + scrubPower);
+          const left = 1 - patch.userData.progress;
+          patch.scale.copy(patch.userData.baseScale).multiplyScalar(Math.max(0.01, left));
+          if (Math.random() < 0.45) {
+            this.shopScene.spawnParticles(pWorld, 0x9c6d49, 2, 1.1, 0.65);
+          }
+          if (patch.userData.progress >= 1) {
+            patch.visible = false;
+            this.shopScene.spawnParticles(pWorld, 0xffe896, 8, 1.6, 0.9);
+            sound.playPop(820);
+          }
+        }
+        if (patch.userData.progress < 1) remaining++;
+      });
+
+      this._updateToolDock();
+      if (remaining === 0) {
+        this._finishGrooming();
+      }
+    }
+  }
+
+  _finishGrooming() {
+    if (!this.groomCat) return;
+    clearGroomingMess(this.groomCat);
+    this.groomCat.userData.catState.mood = 'happy';
+    sound.playPurr();
+    sound.playMeow(true);
+
+    const burstPos = this.shopScene.anchors.groomTableTop.clone().add(new THREE.Vector3(0, 0.85, 0));
+    this.shopScene.spawnParticles(burstPos, 0xffe28a, 18, 2.5, 1.15);
+    this.shopScene.spawnParticles(burstPos, 0xffa8c5, 10, 2.1, 1.0);
+
+    // Star rating based on speed
+    let stars = 3;
+    if (this.groomElapsed > GROOM_TIME_BONUS_MAX * 0.72) stars = 2;
+    if (this.groomElapsed > GROOM_TIME_BONUS_MAX * 1.15) stars = 1;
+
+    const reward = 30 + stars * 10;
+    this._completeCustomer(reward, stars);
+  }
+
+  _tryAdoptPen() {
+    this.raycaster.setFromCamera(this.pointerNDC, this.shopScene.camera);
+    const targets = this.shopScene.penSlots
+      .filter((s) => s.unlocked && s.cat)
+      .map((s) => s.cat.userData.hitBox);
+
+    const hits = this.raycaster.intersectObjects(targets, false);
+    if (hits.length === 0) return;
+
+    const catRoot = hits[0].object.userData.catRoot;
+    const slot = this.shopScene.penSlots[catRoot.userData.penIndex];
+    if (!slot || !slot.cat) return;
+
+    if (slot.breedId === this.customer.wantedBreed.id) {
+      sound.playMeow(true);
+      sound.playSuccess();
+      this.shopScene.spawnParticles(
+        slot.catAnchor.clone().add(new THREE.Vector3(0, 0.6, 0)),
+        0xffe28a,
+        20,
+        2.4,
+        1.1
+      );
+      this.shopScene.spawnParticles(
+        this.shopScene.anchors.carrierSpot.clone().add(new THREE.Vector3(0, 0.5, 0)),
+        0x9be7c4,
+        12,
+        1.8,
+        1.0
+      );
+
+      // Remove cat from pen and schedule respawn
+      this.shopScene.scene.remove(slot.cat);
+      slot.cat = null;
+      slot.breedId = null;
+      slot.respawnTimer = 4.2;
+      const tag = this.penLabelEls.get(slot.index);
+      if (tag) tag.style.display = 'none';
+
+      const reward = 65;
+      this._completeCustomer(reward, 3);
+    } else {
+      sound.playError();
+      this._spawnFloatPop(
+        slot.catAnchor.clone().add(new THREE.Vector3(0, 1.15, 0)),
+        '❌'
+      );
+    }
+  }
+
+  _completeCustomer(coinsAwarded, stars) {
+    this.phase = 'celebrate';
+    this.phaseTimer = 1.6;
+    this.el.groomingUI.classList.add('hidden');
+    this.el.adoptionBadge.classList.add('hidden');
+    this.el.eyeProgress.classList.add('hidden');
+    this.el.thoughtBubble.classList.add('hidden');
+    this.shopScene.penSlots.forEach((s) => (s.ring.visible = false));
+    this.shopScene.setCameraMode('overview');
+
+    this.state.coins += coinsAwarded;
+    this.state.totalEarned += coinsAwarded;
+    this.state.totalStars += stars;
+    this.state.customersServed += 1;
+
+    sound.playCoin();
+    this.el.resultStars.textContent = '⭐'.repeat(stars);
+    this.el.resultCoins.textContent = `+${coinsAwarded} 🪙`;
+    this.el.resultToast.classList.remove('hidden');
+
+    this._updateHUD();
+    this._save();
+  }
+
+  _spawnFloatPop(worldPos, text) {
+    const screen = this.shopScene.projectToScreen(worldPos);
+    if (!screen.visible) return;
+    const node = document.createElement('div');
+    node.className = 'float-pop';
+    node.textContent = text;
+    node.style.left = `${screen.x}px`;
+    node.style.top = `${screen.y}px`;
+    this.el.floatingFX.appendChild(node);
+    setTimeout(() => node.remove(), 950);
+  }
+
+  _updateWorldUI() {
+    // Thought bubble position above customer head
+    if (this.customer && !this.el.thoughtBubble.classList.contains('hidden')) {
+      const p = this.customer.mesh.position.clone().add(new THREE.Vector3(0, 2.25, 0));
+      const s = this.shopScene.projectToScreen(p);
+      if (s.visible) {
+        this.el.thoughtBubble.style.left = `${s.x}px`;
+        this.el.thoughtBubble.style.top = `${s.y}px`;
+      }
+    }
+
+    // Eye progress ring anchored near cat eyes
+    if (this.phase === 'groom' && this.groomStep === 'dropper' && this.groomCat) {
+      const st = this.groomCat.userData.catState;
+      const eyePos = new THREE.Vector3();
+      st.headGroup.getWorldPosition(eyePos);
+      eyePos.y += 0.1;
+      eyePos.z += 0.32;
+      const s = this.shopScene.projectToScreen(eyePos);
+      if (s.visible) {
+        this.el.eyeProgress.style.left = `${s.x}px`;
+        this.el.eyeProgress.style.top = `${s.y}px`;
+      }
+    }
+
+    // Pen labels (visible in overview/adopt mode)
+    const showLabels = this.started && this.phase !== 'groom';
+    this.shopScene.penSlots.forEach((slot) => {
+      const tag = this.penLabelEls.get(slot.index);
+      if (!tag) return;
+      if (!showLabels || !slot.unlocked || !slot.cat) {
+        tag.style.display = 'none';
+        return;
+      }
+      const p = slot.catAnchor.clone().add(new THREE.Vector3(0, 1.18, 0));
+      const s = this.shopScene.projectToScreen(p);
+      if (s.visible) {
+        tag.style.display = 'block';
+        tag.style.left = `${s.x}px`;
+        tag.style.top = `${s.y}px`;
+        const isMatch =
+          this.phase === 'adopt' &&
+          this.customer &&
+          slot.breedId === this.customer.wantedBreed.id;
+        tag.classList.toggle('match', isMatch);
+      } else {
+        tag.style.display = 'none';
+      }
+    });
+  }
+
+  _animate() {
+    requestAnimationFrame(() => this._animate());
+
+    if (this.paused) {
+      this.shopScene.render();
+      return;
+    }
+
+    const dt = Math.min(0.05, this.clock.getDelta());
+    this.elapsed += dt;
+
+    // Animate cats in pens + handle auto-respawn
+    this.shopScene.penSlots.forEach((slot) => {
+      if (slot.cat) {
+        updateCatAnimation(slot.cat, dt, this.elapsed);
+      } else if (slot.unlocked && slot.respawnTimer > 0) {
+        slot.respawnTimer -= dt;
+        if (slot.respawnTimer <= 0) {
+          this._populateAllPens(false);
+        }
+      }
+    });
+
+    if (this.groomCat) {
+      updateCatAnimation(this.groomCat, dt, this.elapsed);
+    }
+
+    // Phase updates
+    if (this.phase === 'walk_in' && this.customer) {
+      this.customer.walkT = Math.min(1, this.customer.walkT + dt * 0.95);
+      const ease = 1 - Math.pow(1 - this.customer.walkT, 3);
+      this.customer.mesh.position.lerpVectors(
+        this.shopScene.anchors.customerEntry,
+        this.shopScene.anchors.customerSpot,
+        ease
+      );
+      this.customer.mesh.userData.body.position.y = Math.abs(Math.sin(this.elapsed * 9)) * 0.08;
+      if (this.customer.walkT >= 1) {
+        this.customer.mesh.userData.body.position.y = 0;
+        this._startCustomerInteraction();
+      }
+    } else if (this.phase === 'groom') {
+      this.groomElapsed += dt;
+      const pct = Math.max(0, 1 - this.groomElapsed / (GROOM_TIME_BONUS_MAX * 1.15));
+      this.el.groomTimerFill.style.width = `${pct * 100}%`;
+      if (this.pointerDown && this.groomStep === 'dropper') {
+        this._applyGroomTool(dt, false);
+      }
+    } else if (this.phase === 'celebrate') {
+      this.phaseTimer -= dt;
+      if (this.phaseTimer <= 0) {
+        this.el.resultToast.classList.add('hidden');
+        this.phase = 'walk_out';
+        if (this.customer) this.customer.walkT = 0;
+        if (this.groomCat) {
+          this.shopScene.scene.remove(this.groomCat);
+          this.groomCat = null;
+        }
+        this.tools.carrier.visible = false;
+      }
+    } else if (this.phase === 'walk_out' && this.customer) {
+      this.customer.walkT = Math.min(1, this.customer.walkT + dt * 1.05);
+      const ease = this.customer.walkT * this.customer.walkT;
+      this.customer.mesh.position.lerpVectors(
+        this.shopScene.anchors.customerSpot,
+        this.shopScene.anchors.customerEntry,
+        ease
+      );
+      this.customer.mesh.rotation.y = -Math.PI * 0.65;
+      this.customer.mesh.userData.body.position.y = Math.abs(Math.sin(this.elapsed * 9)) * 0.08;
+      if (this.customer.walkT >= 1) {
+        this.shopScene.scene.remove(this.customer.mesh);
+        this.customer = null;
+        this.phase = 'idle';
+        this.pendingNextTimer = 0.45;
+      }
+    } else if (this.phase === 'idle' && this.started && this.pendingNextTimer > 0) {
+      this.pendingNextTimer -= dt;
+      if (this.pendingNextTimer <= 0) {
+        this._spawnNextCustomer();
+      }
+    }
+
+    // Subtle idle breathing for customer waiting at counter
+    if (this.customer && (this.phase === 'groom' || this.phase === 'adopt')) {
+      this.customer.mesh.userData.body.scale.y =
+        this.customer.archetype.scale * (1 + Math.sin(this.elapsed * 2.5) * 0.018);
+    }
+
+    this.shopScene.update(dt, this.elapsed);
+    this.shopScene.render();
+    this._updateWorldUI();
+  }
+}
+
+new CozyCatShopGame();
