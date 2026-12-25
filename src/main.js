@@ -16,6 +16,7 @@ import {
   clearGroomingMess,
   updateCatAnimation,
   createCustomerModel,
+  updateCustomerWalk,
   createToolModels,
 } from './models.js';
 import { CozyShopScene } from './scene.js';
@@ -324,8 +325,8 @@ class CozyCatShopGame {
     }
     const cat = createCatModel(breed, { mood: 'happy' });
     cat.position.copy(slot.catAnchor);
-    cat.rotation.y = -0.65;
-    cat.scale.setScalar(0.84);
+    cat.rotation.y = -0.22; // face directly toward the player!
+    cat.scale.setScalar(0.62); // cute small kitten size on shelf
     cat.userData.penIndex = slot.index;
     this.shopScene.scene.add(cat);
     slot.cat = cat;
@@ -417,9 +418,16 @@ class CozyCatShopGame {
       }
       this.groomCat = createCatModel(this.customer.wantedBreed, { mood: 'grumpy' });
       this.groomCat.position.copy(this.shopScene.anchors.groomTableTop);
-      this.groomCat.scale.setScalar(1.06);
-      attachGroomingMess(this.groomCat, 4, 3);
+      this.groomCat.scale.setScalar(0.82); // cute small kitten size on cyan pad!
+      attachGroomingMess(this.groomCat, 6, 5); // 6 mud+leaves & 5 flies for ~15s real care
       this.shopScene.scene.add(this.groomCat);
+
+      // Stand customer right behind grooming table watching warmly (like Image 2!)
+      this.customer.mesh.position.copy(this.shopScene.anchors.groomCustomerSpot);
+      this.customer.mesh.rotation.y = 0.25;
+      if (this.customer.mesh.userData.carryCrate) {
+        this.customer.mesh.userData.carryCrate.visible = false;
+      }
 
       sound.playMeow(false);
       this.shopScene.setCameraMode('groom');
@@ -617,18 +625,26 @@ class CozyCatShopGame {
       this.shopScene.spawnParticles(this.toolWorldPos, 0xffffff, 1, 1.1, 0.7);
 
       let remaining = 0;
-      const hitRadius = 0.72 * sprayBonus; // generous satisfying hitbox!
+      const hitRadius = 0.62 * sprayBonus;
       st.pests.forEach((fly) => {
         if (!fly.userData.alive) return;
         const flyWorld = new THREE.Vector3();
         fly.getWorldPosition(flyWorld);
-        if (ray.distanceToPoint(flyWorld) < hitRadius || flyWorld.distanceTo(this.toolWorldPos) < hitRadius * 1.1) {
-          fly.userData.alive = false;
-          fly.userData.dying = true;
-          fly.userData.dieTimer = 0;
-          this.shopScene.spawnParticles(flyWorld, 0xffffff, 9, 1.9, 0.95);
-          sound.playPop(780);
-          this._spawnFloatPop(flyWorld, '✨');
+        if (ray.distanceToPoint(flyWorld) < hitRadius || flyWorld.distanceTo(this.toolWorldPos) < hitRadius * 1.05) {
+          fly.userData.hp = (fly.userData.hp ?? 1) - dt * 1.85; // ~0.55s steady spray per fly
+          if (fly.userData.bodyMesh) {
+            fly.userData.bodyMesh.material.color.setHex(fly.userData.hp < 0.4 ? 0xffffff : 0x2a2626);
+          }
+          if (fly.userData.hp <= 0) {
+            fly.userData.alive = false;
+            fly.userData.dying = true;
+            fly.userData.dieTimer = 0;
+            this.shopScene.spawnParticles(flyWorld, 0xffffff, 9, 1.9, 0.95);
+            sound.playPop(780);
+            this._spawnFloatPop(flyWorld, '✨');
+          } else {
+            remaining++;
+          }
         } else {
           remaining++;
         }
@@ -650,11 +666,11 @@ class CozyCatShopGame {
         const eyeWorld = new THREE.Vector3();
         st.eyesOpen[idx].getWorldPosition(eyeWorld);
         const dist = ray.distanceToPoint(eyeWorld);
-        if (dist < 0.75 || eyeWorld.distanceTo(this.toolWorldPos) < 0.85) {
+        if (dist < 0.7 || eyeWorld.distanceTo(this.toolWorldPos) < 0.8) {
           sound.playDropper();
-          this.eyeProgress[idx] = Math.min(1, this.eyeProgress[idx] + dt * 2.1); // snappy ~0.48s per eye!
-          if (Math.random() < 0.5) {
-            this.shopScene.spawnParticles(eyeWorld.clone().add(new THREE.Vector3(0, 0.25, 0.08)), 0x67d0ff, 2, 0.9, 0.7);
+          this.eyeProgress[idx] = Math.min(1, this.eyeProgress[idx] + dt * 0.52); // ~1.9s per red eye
+          if (Math.random() < 0.4) {
+            this.shopScene.spawnParticles(eyeWorld.clone().add(new THREE.Vector3(0, 0.22, 0.08)), 0x67d0ff, 2, 0.9, 0.7);
           }
           if (this.eyeProgress[idx] >= 1) {
             st.eyesClean[idx] = true;
@@ -675,8 +691,8 @@ class CozyCatShopGame {
     } else if (this.groomStep === 'brush') {
       const moveDist = this.toolWorldPos.distanceTo(this.lastScrubPos);
       this.lastScrubPos.copy(this.toolWorldPos);
-      // Fast, satisfying scrub speed!
-      const scrubPower = (isTap ? 0.55 : Math.max(0.18, moveDist * 2.2)) * brushBonus;
+      // Realistic ~5s back-and-forth scrubbing across 6 mud & leaf patches
+      const scrubPower = (isTap ? 0.14 : Math.max(0.035, moveDist * 0.62)) * brushBonus;
       if (moveDist > 0.015 || isTap) {
         sound.playScrub();
       }
@@ -717,7 +733,7 @@ class CozyCatShopGame {
       catCenter.y += 0.55;
       if (ray.distanceToPoint(catCenter) < 1.35) {
         sound.playWhoosh();
-        this.dryerProgress = Math.min(1, this.dryerProgress + dt * 0.9); // quick ~1.1s fluffy finish!
+        this.dryerProgress = Math.min(1, this.dryerProgress + dt * 0.42); // ~2.4s warm fluff & shine finish!
         st.fluffAmount = this.dryerProgress;
         if (Math.random() < 0.5) {
           this.shopScene.spawnParticles(catCenter, 0xfff5b8, 2, 1.5, 0.85);
@@ -932,23 +948,29 @@ class CozyCatShopGame {
 
     // Phase updates
     if (this.phase === 'walk_in' && this.customer) {
-      this.customer.walkT = Math.min(1, this.customer.walkT + dt * 0.95);
+      this.customer.walkT = Math.min(1, this.customer.walkT + dt * 0.65);
       const ease = 1 - Math.pow(1 - this.customer.walkT, 3);
       this.customer.mesh.position.lerpVectors(
         this.shopScene.anchors.customerEntry,
         this.shopScene.anchors.customerSpot,
         ease
       );
-      this.customer.mesh.userData.body.position.y = Math.abs(Math.sin(this.elapsed * 9)) * 0.08;
+      this.customer.mesh.rotation.y = Math.atan2(
+        this.shopScene.anchors.customerSpot.x - this.shopScene.anchors.customerEntry.x,
+        this.shopScene.anchors.customerSpot.z - this.shopScene.anchors.customerEntry.z
+      );
+      updateCustomerWalk(this.customer.mesh, true, this.elapsed);
       if (this.customer.walkT >= 1) {
-        this.customer.mesh.userData.body.position.y = 0;
+        updateCustomerWalk(this.customer.mesh, false, this.elapsed);
+        this.customer.mesh.rotation.y = 0.2;
         this._startCustomerInteraction();
       }
     } else if (this.phase === 'groom') {
       this.groomElapsed += dt;
       const pct = Math.max(0, 1 - this.groomElapsed / (GROOM_TIME_BONUS_MAX * 1.15));
       this.el.groomTimerFill.style.width = `${pct * 100}%`;
-      if (this.pointerDown && (this.groomStep === 'dropper' || this.groomStep === 'dryer')) {
+      if (this.customer) updateCustomerWalk(this.customer.mesh, false, this.elapsed);
+      if (this.pointerDown && (this.groomStep === 'spray' || this.groomStep === 'dropper' || this.groomStep === 'dryer')) {
         this._applyGroomTool(dt, false);
       }
     } else if (this.phase === 'celebrate') {
@@ -956,7 +978,12 @@ class CozyCatShopGame {
       if (this.phaseTimer <= 0) {
         this.el.resultToast.classList.add('hidden');
         this.phase = 'walk_out';
-        if (this.customer) this.customer.walkT = 0;
+        if (this.customer) {
+          this.customer.walkT = 0;
+          if (this.customer.mesh.userData.carryCrate) {
+            this.customer.mesh.userData.carryCrate.visible = true;
+          }
+        }
         if (this.groomCat) {
           this.shopScene.scene.remove(this.groomCat);
           this.groomCat = null;
@@ -964,15 +991,18 @@ class CozyCatShopGame {
         this.tools.carrier.visible = false;
       }
     } else if (this.phase === 'walk_out' && this.customer) {
-      this.customer.walkT = Math.min(1, this.customer.walkT + dt * 1.05);
+      this.customer.walkT = Math.min(1, this.customer.walkT + dt * 0.72);
       const ease = this.customer.walkT * this.customer.walkT;
       this.customer.mesh.position.lerpVectors(
-        this.shopScene.anchors.customerSpot,
+        this.shopScene.anchors.groomCustomerSpot,
         this.shopScene.anchors.customerEntry,
         ease
       );
-      this.customer.mesh.rotation.y = -Math.PI * 0.65;
-      this.customer.mesh.userData.body.position.y = Math.abs(Math.sin(this.elapsed * 9)) * 0.08;
+      this.customer.mesh.rotation.y = Math.atan2(
+        this.shopScene.anchors.customerEntry.x - this.shopScene.anchors.groomCustomerSpot.x,
+        this.shopScene.anchors.customerEntry.z - this.shopScene.anchors.groomCustomerSpot.z
+      );
+      updateCustomerWalk(this.customer.mesh, true, this.elapsed);
       if (this.customer.walkT >= 1) {
         this.shopScene.scene.remove(this.customer.mesh);
         this.customer = null;
