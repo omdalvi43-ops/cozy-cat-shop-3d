@@ -50,6 +50,16 @@ function getFurTexture(breed, variant = 'body') {
   ctx.fillStyle = breed.baseHex;
   ctx.fillRect(0, 0, size, size);
 
+  // Siamese dark mask points on head
+  if (breed.hasPoints && variant === 'head') {
+    const grad = ctx.createRadialGradient(size * 0.5, size * 0.54, 14, size * 0.5, size * 0.54, 96);
+    grad.addColorStop(0, breed.stripeHex);
+    grad.addColorStop(0.65, 'rgba(89,61,43,0.45)');
+    grad.addColorStop(1, 'rgba(89,61,43,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+
   // Calico soft color patches
   if (breed.hasCalico) {
     ctx.fillStyle = breed.stripeHex;
@@ -346,11 +356,14 @@ export function createCatModel(breed, options = {}) {
     rim.scale.set(1.06, 1.04, 0.56);
     eyeGroup.add(rim);
 
-    // Deep glossy iris
-    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.096, 16, 14), eyeIrisMat);
+    // Deep glossy iris (saved so it can turn irritated red when messy!)
+    const irisMatClone = eyeIrisMat.clone();
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.096, 16, 14), irisMatClone);
     iris.scale.set(1.02, 1.02, 0.58);
     iris.position.z = 0.012;
     eyeGroup.add(iris);
+    eyeGroup.userData.irisMat = irisMatClone;
+    eyeGroup.userData.normalHex = new THREE.Color(breed.eyeHex).getHex();
 
     // Big adorable dark pupil
     const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.072, 14, 12), pupilMat);
@@ -456,16 +469,20 @@ export function attachGroomingMess(catRoot, dirtCount = 4, pestCount = 3) {
 
   st.mood = 'grumpy';
   st.eyesClean = [false, false];
+  st.eyesOpen.forEach((eg) => {
+    if (eg.userData.irisMat) eg.userData.irisMat.color.setHex(0xd92638); // red irritated eyes like Image 2!
+  });
   st.eyeDrops.forEach((d) => {
     d.visible = true;
   });
 
   const dirtSpots = [
-    new THREE.Vector3(0.26, 0.56, 0.24),
+    new THREE.Vector3(0.24, 0.56, 0.25),
     new THREE.Vector3(-0.24, 0.54, 0.25),
-    new THREE.Vector3(0.04, 0.44, 0.34),
-    new THREE.Vector3(-0.22, 0.96, 0.36),
-    new THREE.Vector3(0.24, 0.92, 0.34),
+    new THREE.Vector3(0.02, 0.42, 0.34),
+    new THREE.Vector3(-0.18, 1.24, 0.26), // forehead mud like Image 2
+    new THREE.Vector3(0.22, 0.94, 0.34),
+    new THREE.Vector3(0.0, 0.72, 0.33),
   ];
 
   const mudColors = [0x7d5536, 0x6b472d, 0x8a6140];
@@ -520,6 +537,7 @@ export function attachGroomingMess(catRoot, dirtCount = 4, pestCount = 3) {
       alive: true,
       dying: false,
       dieTimer: 0,
+      hp: 1.0, // requires brief steady spray (~0.55s) for real feel!
       bodyMesh: body,
       angle,
       radius: 0.56 + (i % 2) * 0.14,
@@ -540,6 +558,11 @@ export function clearGroomingMess(catRoot) {
   st.pests = [];
   st.eyesClean = [true, true];
   st.fluffAmount = 0;
+  st.eyesOpen.forEach((eg) => {
+    if (eg.userData.irisMat && eg.userData.normalHex !== undefined) {
+      eg.userData.irisMat.color.setHex(eg.userData.normalHex);
+    }
+  });
   st.eyeDrops.forEach((d) => {
     d.visible = false;
   });
@@ -606,12 +629,15 @@ export function updateCatAnimation(catRoot, dt, time) {
     }
   }
 
-  // Per-eye open / squint logic
+  // Per-eye open / squint logic (show irritated red eyes when untreated!)
   [0, 1].forEach((idx) => {
-    const forceSquint = st.mood === 'grumpy' || !st.eyesClean[idx];
-    const showSquint = st.isBlinking || forceSquint;
-    st.eyesOpen[idx].visible = !showSquint;
-    st.eyesSquint[idx].visible = showSquint;
+    const showBlink = st.isBlinking;
+    st.eyesOpen[idx].visible = !showBlink;
+    st.eyesSquint[idx].visible = showBlink;
+    if (st.eyesOpen[idx].userData.irisMat) {
+      const targetHex = st.eyesClean[idx] ? st.eyesOpen[idx].userData.normalHex : 0xd92638;
+      st.eyesOpen[idx].userData.irisMat.color.setHex(targetHex);
+    }
     if (st.eyeDrops[idx].visible) {
       const pulse = 1 + Math.sin(time * 5.0 + idx) * 0.15;
       st.eyeDrops[idx].scale.set(0.85 * pulse, 1.25 * pulse, 0.85 * pulse);
@@ -648,7 +674,8 @@ export function updateCatAnimation(catRoot, dt, time) {
 }
 
 /**
- * Stylized low-poly NPC Customer (Granny, Kid, Office Worker, Chef).
+ * Realistic animated NPC Customer with articulated swinging legs & arms,
+ * eyeglasses on Granny (matching Image 1 & 2!), and optional hand-carried Pet Carrier.
  */
 export function createCustomerModel(archetype) {
   const root = new THREE.Group();
@@ -657,105 +684,198 @@ export function createCustomerModel(archetype) {
   const skinMat = flatMat(archetype.skin);
   const outfitMat = flatMat(archetype.outfit);
   const accentMat = flatMat(archetype.accent);
+  const pantsMat = flatMat(archetype.pants || 0x3b4048);
+  const shoeMat = flatMat(archetype.shoes || 0x523b31);
   const hairMat = flatMat(archetype.hair);
   const eyeMat = flatMat(0x2a1f1b, 0.3);
-  const shoeMat = flatMat(0x523b31);
 
   const body = new THREE.Group();
   body.scale.setScalar(s);
   root.add(body);
 
+  // Articulated Legs (pivot at hips for real walking stride!)
+  const legPivots = [];
   [-0.14, 0.14].forEach((x) => {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.45, 7), shoeMat);
-    leg.position.set(x, 0.24, 0);
-    body.add(leg);
+    const hip = new THREE.Group();
+    hip.position.set(x, 0.52, 0);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.072, 0.46, 8), pantsMat);
+    leg.position.y = -0.22;
+    hip.add(leg);
+    const shoe = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 6), shoeMat);
+    shoe.scale.set(0.85, 0.52, 1.35);
+    shoe.position.set(0, -0.45, 0.05);
+    hip.add(shoe);
+    body.add(hip);
+    legPivots.push(hip);
   });
 
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.72, 8), outfitMat);
-  torso.position.set(0, 0.78, 0);
+  // Torso / outfit
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.72, 10), outfitMat);
+  torso.position.set(0, 0.84, 0);
   body.add(torso);
 
-  if (archetype.id === 'office') {
+  // Distinct outfit details
+  if (archetype.id === 'granny') {
+    // Cozy wrapped scarf + red cardigan buttons (Image 1 & 2!)
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.08, 7, 12), accentMat);
+    scarf.rotation.x = Math.PI * 0.5;
+    scarf.position.set(0, 1.15, 0);
+    body.add(scarf);
+    const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.34, 0.07), accentMat);
+    scarfTail.position.set(0.12, 0.96, 0.27);
+    scarfTail.rotation.z = -0.1;
+    body.add(scarfTail);
+    [0.98, 0.82, 0.66].forEach((y) => {
+      const btn = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 5), flatMat(0x222222));
+      btn.position.set(0, y, 0.31);
+      body.add(btn);
+    });
+  } else if (archetype.id === 'office') {
     const tie = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.36, 0.05), accentMat);
-    tie.position.set(0, 0.85, 0.29);
+    tie.position.set(0, 0.91, 0.29);
     body.add(tie);
   } else if (archetype.id === 'chef') {
     const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 6, 10), accentMat);
     scarf.rotation.x = Math.PI * 0.5;
-    scarf.position.set(0, 1.11, 0);
+    scarf.position.set(0, 1.17, 0);
     body.add(scarf);
-  } else if (archetype.id === 'granny') {
-    const shawl = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.075, 6, 10), accentMat);
-    shawl.rotation.x = Math.PI * 0.5;
-    shawl.position.set(0, 1.04, 0);
-    body.add(shawl);
   } else if (archetype.id === 'kid') {
     const bib = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.05), accentMat);
-    bib.position.set(0, 0.9, 0.28);
+    bib.position.set(0, 0.96, 0.28);
     body.add(bib);
   }
 
+  // Articulated Arms (pivot at shoulders for real walking swing!)
+  const armPivots = [];
   [-0.36, 0.36].forEach((x) => {
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.068, 0.48, 6), outfitMat);
-    arm.position.set(x, 0.82, 0.04);
-    arm.rotation.z = x > 0 ? -0.22 : 0.22;
-    body.add(arm);
-
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 6, 6), skinMat);
-    hand.position.set(x * 1.14, 0.58, 0.05);
-    body.add(hand);
+    const shoulder = new THREE.Group();
+    shoulder.position.set(x, 1.12, 0);
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.064, 0.48, 8), outfitMat);
+    arm.position.set(x > 0 ? 0.04 : -0.04, -0.22, 0);
+    arm.rotation.z = x > 0 ? 0.16 : -0.16;
+    shoulder.add(arm);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.08, 7, 6), skinMat);
+    hand.position.set(x > 0 ? 0.08 : -0.08, -0.46, 0);
+    shoulder.add(hand);
+    body.add(shoulder);
+    armPivots.push(shoulder);
   });
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.29, 10, 8), skinMat);
-  head.position.set(0, 1.38, 0);
+  // Hand-held mini Pet Carrier attached to right hand while walking!
+  const carryCrate = new THREE.Group();
+  carryCrate.position.set(-0.1, -0.68, 0.04);
+  const ccBot = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.32), flatMat(0x8a4b38));
+  ccBot.position.y = 0.08;
+  carryCrate.add(ccBot);
+  const ccTop = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.18, 0.34), flatMat(0xf4f0ea));
+  ccTop.position.y = 0.24;
+  carryCrate.add(ccTop);
+  const ccDoor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.03), flatMat(0x4a5568));
+  ccDoor.position.set(0, 0.15, 0.17);
+  carryCrate.add(ccDoor);
+  const ccHandle = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.018, 5, 10, Math.PI), flatMat(0x8a4b38));
+  ccHandle.position.y = 0.32;
+  carryCrate.add(ccHandle);
+  armPivots[0].add(carryCrate);
+
+  // Head
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.295, 12, 10), skinMat);
+  head.position.set(0, 1.44, 0);
   body.add(head);
 
+  // Ears
+  [-0.28, 0.28].forEach((x) => {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.068, 7, 6), skinMat);
+    ear.position.set(x, 1.42, -0.02);
+    body.add(ear);
+  });
+
+  // Eyes + Eyeglasses for Granny
   [-0.1, 0.1].forEach((x) => {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.036, 6, 5), eyeMat);
-    eye.position.set(x, 1.4, 0.255);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.036, 7, 6), eyeMat);
+    eye.position.set(x, 1.46, 0.26);
     body.add(eye);
   });
 
+  if (archetype.hasGlasses) {
+    const frameMat = flatMat(0x4a2c22, 0.4);
+    [-0.105, 0.105].forEach((x) => {
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.014, 6, 14), frameMat);
+      rim.position.set(x, 1.46, 0.285);
+      body.add(rim);
+    });
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.018, 0.018), frameMat);
+    bridge.position.set(0, 1.47, 0.29);
+    body.add(bridge);
+  }
+
+  // Cheeks
   const blushMat = flatMat(0xf5a3a9, 0.9);
   [-0.15, 0.15].forEach((x) => {
-    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.045, 5, 5), blushMat);
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.048, 6, 5), blushMat);
     cheek.scale.set(1, 0.6, 0.5);
-    cheek.position.set(x, 1.33, 0.24);
+    cheek.position.set(x, 1.38, 0.245);
     body.add(cheek);
   });
 
+  // Hair / Hat
   if (archetype.id === 'granny') {
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 7, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
-    hair.position.set(0, 1.41, -0.02);
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.31, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat);
+    hair.position.set(0, 1.47, -0.02);
     body.add(hair);
-    const bun = new THREE.Mesh(new THREE.SphereGeometry(0.14, 7, 6), hairMat);
-    bun.position.set(0, 1.67, -0.14);
-    body.add(bun);
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 7), hairMat);
+    puff.scale.set(1.2, 0.8, 1.0);
+    puff.position.set(0, 1.72, 0.06);
+    body.add(puff);
   } else if (archetype.id === 'chef') {
     const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.27, 0.16, 10), flatMat(0xffffff));
-    brim.position.set(0, 1.66, 0);
+    brim.position.set(0, 1.72, 0);
     body.add(brim);
     const puff = new THREE.Mesh(new THREE.SphereGeometry(0.28, 9, 7), flatMat(0xffffff));
     puff.scale.set(1.05, 0.72, 1.05);
-    puff.position.set(0, 1.82, 0);
+    puff.position.set(0, 1.88, 0);
     body.add(puff);
   } else if (archetype.id === 'kid') {
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.305, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.5), accentMat);
-    cap.position.set(0, 1.43, 0);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.31, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.5), accentMat);
+    cap.position.set(0, 1.49, 0);
     body.add(cap);
     const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.22), accentMat);
-    visor.position.set(0, 1.48, 0.26);
+    visor.position.set(0, 1.54, 0.26);
     body.add(visor);
   } else {
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.305, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
-    hair.position.set(0, 1.42, -0.02);
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.31, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
+    hair.position.set(0, 1.48, -0.02);
     body.add(hair);
   }
 
   root.userData.body = body;
-  root.userData.walkPhase = 0;
+  root.userData.legPivots = legPivots;
+  root.userData.armPivots = armPivots;
+  root.userData.carryCrate = carryCrate;
   setShadow(root, true, true);
   return root;
+}
+
+/**
+ * Updates realistic walking stride (legs + arms swing opposite with bounce).
+ */
+export function updateCustomerWalk(customerMesh, walking, time) {
+  const { body, legPivots, armPivots } = customerMesh.userData;
+  if (!legPivots || !armPivots) return;
+  if (walking) {
+    const s = Math.sin(time * 9.5);
+    legPivots[0].rotation.x = s * 0.55;
+    legPivots[1].rotation.x = -s * 0.55;
+    armPivots[0].rotation.x = -s * 0.25; // steadier while holding crate
+    armPivots[1].rotation.x = s * 0.48;
+    body.position.y = Math.abs(s) * 0.075;
+  } else {
+    legPivots[0].rotation.x *= 0.8;
+    legPivots[1].rotation.x *= 0.8;
+    armPivots[0].rotation.x *= 0.8;
+    armPivots[1].rotation.x *= 0.8;
+    body.position.y *= 0.8;
+  }
 }
 
 /**
