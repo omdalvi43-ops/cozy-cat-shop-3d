@@ -28,10 +28,18 @@
         <div class="thought-tail"></div>
       </div>
 
-      <div id="eye-progress" class="eye-progress hidden">
+      <div id="eye-progress-left" class="eye-progress hidden">
         <svg viewBox="0 0 64 64" class="progress-ring">
           <circle class="ring-bg" cx="32" cy="32" r="26" />
-          <circle id="eye-ring-fill" class="ring-fill" cx="32" cy="32" r="26" />
+          <circle id="eye-ring-fill-left" class="ring-fill" cx="32" cy="32" r="26" />
+        </svg>
+        <span class="ring-icon">💧</span>
+      </div>
+
+      <div id="eye-progress-right" class="eye-progress hidden">
+        <svg viewBox="0 0 64 64" class="progress-ring">
+          <circle class="ring-bg" cx="32" cy="32" r="26" />
+          <circle id="eye-ring-fill-right" class="ring-fill" cx="32" cy="32" r="26" />
         </svg>
         <span class="ring-icon">💧</span>
       </div>
@@ -72,7 +80,7 @@
       </div>
 
       <div class="tool-dock" role="toolbar" aria-label="Grooming Tools">
-        <button id="tool-spray" class="tool-btn" data-tool="spray" type="button" aria-label="Pest Spray">
+        <button id="tool-spray" class="tool-btn" data-tool="spray" type="button" aria-label="Bug Spray">
           <span class="tool-emoji">🧴</span>
           <span class="tool-check">✓</span>
         </button>
@@ -82,6 +90,10 @@
         </button>
         <button id="tool-brush" class="tool-btn" data-tool="brush" type="button" aria-label="Brush">
           <span class="tool-emoji">🪮</span>
+          <span class="tool-check">✓</span>
+        </button>
+        <button id="tool-dryer" class="tool-btn" data-tool="dryer" type="button" aria-label="Blow Dryer">
+          <span class="tool-emoji">💨</span>
           <span class="tool-check">✓</span>
         </button>
       </div>
