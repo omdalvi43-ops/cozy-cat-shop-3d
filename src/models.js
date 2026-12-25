@@ -434,6 +434,8 @@ export function createCatModel(breed, options = {}) {
     twitchTimer: 2.2 + Math.random() * 3.0,
     twitchingEar: -1,
     isBlinking: false,
+    eyesClean: [true, true],
+    fluffAmount: 0,
     dirtPatches: [],
     pests: [],
   };
@@ -448,11 +450,12 @@ export function createCatModel(breed, options = {}) {
 /**
  * Adds groomable mud patches and buzzing flies onto a kitten model.
  */
-export function attachGroomingMess(catRoot, dirtCount = 5, pestCount = 4) {
+export function attachGroomingMess(catRoot, dirtCount = 4, pestCount = 3) {
   const st = catRoot.userData.catState;
   clearGroomingMess(catRoot);
 
   st.mood = 'grumpy';
+  st.eyesClean = [false, false];
   st.eyeDrops.forEach((d) => {
     d.visible = true;
   });
@@ -463,14 +466,23 @@ export function attachGroomingMess(catRoot, dirtCount = 5, pestCount = 4) {
     new THREE.Vector3(0.04, 0.44, 0.34),
     new THREE.Vector3(-0.22, 0.96, 0.36),
     new THREE.Vector3(0.24, 0.92, 0.34),
-    new THREE.Vector3(0.0, 0.72, 0.32),
   ];
 
   const mudColors = [0x7d5536, 0x6b472d, 0x8a6140];
   for (let i = 0; i < Math.min(dirtCount, dirtSpots.length); i++) {
-    const mat = flatMat(mudColors[i % mudColors.length], 0.95);
-    const patch = new THREE.Mesh(new THREE.SphereGeometry(0.125, 8, 7), mat);
-    patch.scale.set(1.18, 0.48, 0.88);
+    const isLeaf = i === dirtCount - 1 || i === 3;
+    let patch;
+    if (isLeaf) {
+      const leafMat = flatMat(i % 2 === 0 ? 0x6ea352 : 0xd98a3b, 0.85);
+      patch = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 0.12), leafMat);
+      patch.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.45;
+      patch.userData.isLeaf = true;
+    } else {
+      const mat = flatMat(mudColors[i % mudColors.length], 0.95);
+      patch = new THREE.Mesh(new THREE.SphereGeometry(0.125, 8, 7), mat);
+      patch.scale.set(1.18, 0.48, 0.88);
+      patch.userData.isLeaf = false;
+    }
     patch.position.copy(dirtSpots[i]);
     patch.lookAt(0, 0.65, 0.8);
     patch.userData.progress = 0;
@@ -490,26 +502,29 @@ export function attachGroomingMess(catRoot, dirtCount = 5, pestCount = 4) {
 
   for (let i = 0; i < pestCount; i++) {
     const fly = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.052, 6, 5), flyMat);
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.056, 6, 5), flyMat.clone());
     fly.add(body);
 
-    const w1 = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.055), wingMat);
-    w1.position.set(0.048, 0.036, 0);
+    const w1 = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.06), wingMat);
+    w1.position.set(0.05, 0.04, 0);
     w1.rotation.x = Math.PI * 0.3;
     fly.add(w1);
 
-    const w2 = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.055), wingMat);
-    w2.position.set(-0.048, 0.036, 0);
+    const w2 = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.06), wingMat);
+    w2.position.set(-0.05, 0.04, 0);
     w2.rotation.x = Math.PI * 0.3;
     fly.add(w2);
 
     const angle = (i / pestCount) * Math.PI * 2;
     fly.userData = {
       alive: true,
+      dying: false,
+      dieTimer: 0,
+      bodyMesh: body,
       angle,
-      radius: 0.58 + (i % 2) * 0.16,
-      height: 0.92 + (i % 3) * 0.22,
-      speed: 2.0 + (i % 2) * 0.6,
+      radius: 0.56 + (i % 2) * 0.14,
+      height: 0.9 + (i % 3) * 0.2,
+      speed: 1.9 + (i % 2) * 0.5,
       wings: [w1, w2],
     };
     catRoot.add(fly);
@@ -523,6 +538,8 @@ export function clearGroomingMess(catRoot) {
   st.pests.forEach((f) => catRoot.remove(f));
   st.dirtPatches = [];
   st.pests = [];
+  st.eyesClean = [true, true];
+  st.fluffAmount = 0;
   st.eyeDrops.forEach((d) => {
     d.visible = false;
   });
@@ -536,8 +553,9 @@ export function updateCatAnimation(catRoot, dt, time) {
   if (!st) return;
 
   const breath = Math.sin(time * 2.9 + st.phase);
-  st.bodyGroup.scale.y = 1 + breath * 0.028;
-  st.bodyGroup.scale.x = 1 - breath * 0.012;
+  const fluffBoost = 1 + (st.fluffAmount || 0) * 0.08;
+  st.bodyGroup.scale.y = (1 + breath * 0.028) * fluffBoost;
+  st.bodyGroup.scale.x = (1 - breath * 0.012) * fluffBoost;
 
   // Tail wag
   const wagSpeed = st.mood === 'happy' ? 7.8 : st.mood === 'grumpy' ? 1.8 : 3.0;
@@ -588,22 +606,32 @@ export function updateCatAnimation(catRoot, dt, time) {
     }
   }
 
-  const forceSquint = st.mood === 'grumpy' || st.mood === 'watery';
-  const showSquint = st.isBlinking || forceSquint;
-  st.eyesOpen.forEach((e) => {
-    e.visible = !showSquint;
-  });
-  st.eyesSquint.forEach((s) => {
-    s.visible = showSquint;
+  // Per-eye open / squint logic
+  [0, 1].forEach((idx) => {
+    const forceSquint = st.mood === 'grumpy' || !st.eyesClean[idx];
+    const showSquint = st.isBlinking || forceSquint;
+    st.eyesOpen[idx].visible = !showSquint;
+    st.eyesSquint[idx].visible = showSquint;
+    if (st.eyeDrops[idx].visible) {
+      const pulse = 1 + Math.sin(time * 5.0 + idx) * 0.15;
+      st.eyeDrops[idx].scale.set(0.85 * pulse, 1.25 * pulse, 0.85 * pulse);
+    }
   });
 
-  if (st.eyeDrops[0]?.visible) {
-    const pulse = 1 + Math.sin(time * 5.0) * 0.15;
-    st.eyeDrops.forEach((d) => d.scale.set(0.85 * pulse, 1.25 * pulse, 0.85 * pulse));
-  }
-
-  // Animate buzzing flies
+  // Animate alive & shrinking/dropping flies
   st.pests.forEach((fly) => {
+    if (fly.userData.dying) {
+      fly.userData.dieTimer += dt;
+      const t = Math.min(1, fly.userData.dieTimer / 0.25);
+      fly.position.y -= dt * 2.6;
+      fly.scale.setScalar(Math.max(0.01, 1 - t));
+      fly.userData.bodyMesh.material.color.setHex(t < 0.35 ? 0xffffff : 0x2a2626);
+      if (t >= 1) {
+        fly.visible = false;
+        fly.userData.dying = false;
+      }
+      return;
+    }
     if (!fly.userData.alive) return;
     fly.userData.angle += dt * fly.userData.speed;
     const a = fly.userData.angle;
@@ -731,63 +759,128 @@ export function createCustomerModel(archetype) {
 }
 
 /**
- * Procedural 3D Grooming Tools.
+ * Detailed chunky stylized 3D Grooming Tools.
  */
 export function createToolModels() {
+  // 1. Bug Spray Bottle (pastel teal rounded body, label band, white trigger nozzle)
   const spray = new THREE.Group();
-  const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.34, 8), flatMat(0x74d1b4));
-  bottle.position.y = 0.06;
-  spray.add(bottle);
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.08, 0.1, 8), flatMat(0xffffff));
-  neck.position.y = 0.26;
-  spray.add(neck);
-  const nozzle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.08), flatMat(0xff9c7c));
-  nozzle.position.set(0.05, 0.31, 0);
-  spray.add(nozzle);
-  spray.rotation.z = 0.35;
+  const sBody = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.135, 0.34, 12), flatMat(0x6ad4b6));
+  sBody.position.y = 0.08;
+  spray.add(sBody);
+  const sShoulder = new THREE.Mesh(new THREE.SphereGeometry(0.115, 12, 8), flatMat(0x6ad4b6));
+  sShoulder.scale.set(1, 0.55, 1);
+  sShoulder.position.y = 0.25;
+  spray.add(sShoulder);
+  const sLabel = new THREE.Mesh(new THREE.CylinderGeometry(0.129, 0.134, 0.13, 12), flatMat(0xfff1a8));
+  sLabel.position.y = 0.06;
+  spray.add(sLabel);
+  const sNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.11, 10), flatMat(0xffffff));
+  sNeck.position.y = 0.33;
+  spray.add(sNeck);
+  const sHead = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.09, 0.11), flatMat(0xffffff));
+  sHead.position.set(0.04, 0.4, 0);
+  spray.add(sHead);
+  const sTip = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.05, 8), flatMat(0xff9c7c));
+  sTip.rotation.z = Math.PI * 0.5;
+  sTip.position.set(0.17, 0.4, 0);
+  spray.add(sTip);
+  const sTrigger = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.12, 0.06), flatMat(0xff9c7c));
+  sTrigger.position.set(0.1, 0.31, 0);
+  sTrigger.rotation.z = 0.28;
+  spray.add(sTrigger);
+  spray.userData.trigger = sTrigger;
   spray.visible = false;
 
+  // 2. Eye Dropper (translucent glass, aqua tip, squishy coral/pink rubber bulb)
   const dropper = new THREE.Group();
-  const glass = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.045, 0.022, 0.3, 8),
-    new THREE.MeshStandardMaterial({ color: 0xbdeeff, roughness: 0.15, transparent: true, opacity: 0.88 })
+  const dGlass = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.052, 0.048, 0.26, 12),
+    new THREE.MeshStandardMaterial({ color: 0xe6f8ff, roughness: 0.1, transparent: true, opacity: 0.78 })
   );
-  glass.position.y = 0.02;
-  dropper.add(glass);
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 7), flatMat(0x5bb8e8));
-  bulb.scale.set(0.95, 1.25, 0.95);
-  bulb.position.y = 0.21;
-  dropper.add(bulb);
-  dropper.rotation.z = 0.45;
+  dGlass.position.y = 0.08;
+  dropper.add(dGlass);
+  const dTip = new THREE.Mesh(
+    new THREE.ConeGeometry(0.048, 0.12, 12),
+    new THREE.MeshStandardMaterial({ color: 0x56c5e8, roughness: 0.2, transparent: true, opacity: 0.92 })
+  );
+  dTip.rotation.x = Math.PI;
+  dTip.position.y = -0.11;
+  dropper.add(dTip);
+  const dCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.05, 12), flatMat(0xffffff));
+  dCollar.position.y = 0.22;
+  dropper.add(dCollar);
+  const dBulb = new THREE.Mesh(new THREE.SphereGeometry(0.088, 12, 10), flatMat(0xf78da7));
+  dBulb.scale.set(0.95, 1.32, 0.95);
+  dBulb.position.y = 0.32;
+  dropper.add(dBulb);
+  dropper.userData.bulb = dBulb;
+  dropper.rotation.z = 0.38;
   dropper.visible = false;
 
+  // 3. De-Mudding Brush (warm wood handle, rounded back, grid of cream/gold bristles)
   const brush = new THREE.Group();
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.08, 0.14), flatMat(0xf7b28a));
-  head.position.y = 0.14;
-  brush.add(head);
-  const bristles = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, 0.12), flatMat(0xfff1dc));
-  bristles.position.y = 0.07;
-  brush.add(bristles);
-  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.26, 7), flatMat(0xef8568));
-  handle.rotation.z = Math.PI * 0.5;
-  handle.position.set(-0.22, 0.14, 0);
-  brush.add(handle);
+  const bBack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.085, 0.18), flatMat(0xc48b5c));
+  bBack.position.y = 0.14;
+  brush.add(bBack);
+  const bTrim = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.03, 0.16), flatMat(0xf7d98c));
+  bTrim.position.y = 0.185;
+  brush.add(bTrim);
+  // Grid of soft cream/gold bristles facing down
+  const bristleMat = flatMat(0xfff1cc);
+  for (let bx = -0.11; bx <= 0.11; bx += 0.055) {
+    for (let bz = -0.055; bz <= 0.055; bz += 0.055) {
+      const tuft = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.011, 0.09, 5), bristleMat);
+      tuft.position.set(bx, 0.06, bz);
+      brush.add(tuft);
+    }
+  }
+  const bHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.046, 0.28, 10), flatMat(0x9e673e));
+  bHandle.rotation.z = Math.PI * 0.5;
+  bHandle.position.set(-0.27, 0.14, 0);
+  brush.add(bHandle);
   brush.visible = false;
 
+  // 4. Pastel-Yellow Handheld Blow Dryer (final fluff & shine polish step)
+  const dryer = new THREE.Group();
+  const drBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.125, 0.34, 12), flatMat(0xffe07d));
+  drBarrel.rotation.z = Math.PI * 0.5;
+  drBarrel.position.set(0.04, 0.16, 0);
+  dryer.add(drBarrel);
+  const drNozzle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, 0.24), flatMat(0xffffff));
+  drNozzle.position.set(0.24, 0.16, 0);
+  dryer.add(drNozzle);
+  const drBack = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 8), flatMat(0xff9eb5));
+  drBack.scale.set(0.55, 1, 1);
+  drBack.position.set(-0.13, 0.16, 0);
+  dryer.add(drBack);
+  const drHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.055, 0.26, 10), flatMat(0xf5c856));
+  drHandle.position.set(-0.04, 0.0, 0);
+  drHandle.rotation.z = -0.2;
+  dryer.add(drHandle);
+  dryer.visible = false;
+
+  // 5. Pet Carrier (rounded pastel blue/cream crate with top handle & wire door slats)
   const carrier = new THREE.Group();
-  const cBody = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.5, 0.58), flatMat(0x88cbe6));
-  cBody.position.y = 0.25;
-  carrier.add(cBody);
-  const cRoof = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.12, 0.62), flatMat(0xf7c59f));
-  cRoof.position.y = 0.52;
-  carrier.add(cRoof);
-  const cDoor = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.34, 0.36), flatMat(0x4a5568));
-  cDoor.position.set(0.39, 0.24, 0);
-  carrier.add(cDoor);
-  const cHandle = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.025, 6, 10, Math.PI), flatMat(0x523b31));
-  cHandle.position.y = 0.58;
+  const cBottom = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.26, 0.62), flatMat(0x88cbe6));
+  cBottom.position.y = 0.13;
+  carrier.add(cBottom);
+  const cTop = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.28, 0.64), flatMat(0xfff1dc));
+  cTop.position.y = 0.4;
+  carrier.add(cTop);
+  const cDoorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.38, 0.42), flatMat(0x4a5568));
+  cDoorFrame.position.set(0.415, 0.27, 0);
+  carrier.add(cDoorFrame);
+  // Wire-style front door slats
+  const slatMat = flatMat(0xcbd5e0, 0.4);
+  for (let z = -0.14; z <= 0.14; z += 0.07) {
+    const slat = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.34, 6), slatMat);
+    slat.position.set(0.445, 0.27, z);
+    carrier.add(slat);
+  }
+  const cHandle = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.03, 6, 12, Math.PI), flatMat(0x88cbe6));
+  cHandle.position.y = 0.54;
   carrier.add(cHandle);
   carrier.visible = false;
 
-  return { spray, dropper, brush, carrier };
+  return { spray, dropper, brush, dryer, carrier };
 }
