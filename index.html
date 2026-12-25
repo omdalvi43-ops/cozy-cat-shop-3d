@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="theme-color" content="#fff3e4" />
+  <title>Cozy Cat Shop 3D</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas" aria-label="Cozy Cat Shop 3D"></canvas>
+
+    <!-- World-projected overlays -->
+    <div id="world-ui" class="world-ui" aria-hidden="true">
+      <div id="thought-bubble" class="thought-bubble hidden">
+        <div id="thought-content" class="thought-content"></div>
+        <div class="thought-tail"></div>
+      </div>
+
+      <div id="eye-progress" class="eye-progress hidden">
+        <svg viewBox="0 0 64 64" class="progress-ring">
+          <circle class="ring-bg" cx="32" cy="32" r="26" />
+          <circle id="eye-ring-fill" class="ring-fill" cx="32" cy="32" r="26" />
+        </svg>
+        <span class="ring-icon">💧</span>
+      </div>
+
+      <div id="pen-labels" class="pen-labels"></div>
+      <div id="floating-fx" class="floating-fx"></div>
+    </div>
+
+    <!-- Minimal portrait-safe top HUD -->
+    <header id="hud" class="hud hidden">
+      <div class="hud-left">
+        <div class="pill coin-pill" title="Money">
+          <span class="pill-icon">🪙</span>
+          <span id="coin-count">0</span>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <button id="mute-btn" class="icon-btn" type="button" aria-label="Toggle Sound" title="Sound">
+          <span id="mute-icon">🔊</span>
+        </button>
+        <button id="shop-btn" class="icon-btn shop-btn" type="button" aria-label="Shop Upgrades" title="Upgrades">
+          <span>🛍️</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Grooming progress pill & tool dock -->
+    <div id="grooming-ui" class="grooming-ui hidden">
+      <div class="groom-header">
+        <div id="groom-step-badge" class="groom-step-badge">
+          <span id="groom-step-icon">🧴</span>
+          <span id="groom-step-text">0 / 0</span>
+        </div>
+        <div id="groom-timer-bar" class="groom-timer-bar">
+          <div id="groom-timer-fill" class="groom-timer-fill"></div>
+        </div>
+      </div>
+
+      <div class="tool-dock" role="toolbar" aria-label="Grooming Tools">
+        <button id="tool-spray" class="tool-btn" data-tool="spray" type="button" aria-label="Pest Spray">
+          <span class="tool-emoji">🧴</span>
+          <span class="tool-check">✓</span>
+        </button>
+        <button id="tool-dropper" class="tool-btn" data-tool="dropper" type="button" aria-label="Eye Drops">
+          <span class="tool-emoji">💧</span>
+          <span class="tool-check">✓</span>
+        </button>
+        <button id="tool-brush" class="tool-btn" data-tool="brush" type="button" aria-label="Brush">
+          <span class="tool-emoji">🪮</span>
+          <span class="tool-check">✓</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Adoption helper badge -->
+    <div id="adoption-badge" class="adoption-badge hidden">
+      <span id="adoption-dot" class="coat-dot"></span>
+      <span id="adoption-label">Tap matching cat</span>
+    </div>
+
+    <!-- Customer Complete Toast -->
+    <div id="result-toast" class="result-toast hidden">
+      <div id="result-stars" class="result-stars">⭐⭐⭐</div>
+      <div id="result-coins" class="result-coins">+45 🪙</div>
+    </div>
+
+    <!-- Upgrades Modal -->
+    <div id="shop-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Shop Upgrades">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Cozy Shop Upgrades</h2>
+          <button id="close-shop-btn" class="close-btn" type="button" aria-label="Close">✕</button>
+        </div>
+        <div id="upgrades-list" class="upgrades-list"></div>
+      </div>
+    </div>
+
+    <!-- Paused overlay (tab background / SDK pause) -->
+    <div id="pause-overlay" class="pause-overlay hidden">
+      <div class="pause-card">
+        <div class="pause-emoji">🐾</div>
+        <div class="pause-title">Paused</div>
+        <button id="resume-btn" class="primary-btn" type="button">Resume</button>
+      </div>
+    </div>
+
+    <!-- Title / First-interaction start overlay -->
+    <div id="start-overlay" class="start-overlay">
+      <div class="start-card">
+        <div class="logo-cats" aria-hidden="true">🐱✨🐾</div>
+        <h1 class="game-title">Cozy Cat Shop 3D</h1>
+        <p class="game-subtitle">Groom, cuddle &amp; match cute kitties</p>
+        <button id="play-btn" class="primary-btn start-btn" type="button">Play</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
