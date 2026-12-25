@@ -425,11 +425,50 @@ export class CozyShopScene {
   }
 
   _buildCatPens() {
+    // Right-side cozy wooden Display Cat Shelf (2 tiers holding adoptable cats!)
+    const shelfGroup = new THREE.Group();
+    shelfGroup.position.set(2.95, 0, 0.7);
+    const woodMat = flatMat(0xc9966b, 0.82);
+    const woodDarkMat = flatMat(0xa87850, 0.86);
+
+    // Side & center vertical support posts
+    [-1.95, 0, 1.95].forEach((zOff) => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.35, 0.16), woodDarkMat);
+      post.position.set(-0.55, 1.18, zOff);
+      post.castShadow = true;
+      shelfGroup.add(post);
+      const postR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.35, 0.16), woodDarkMat);
+      postR.position.set(0.55, 1.18, zOff);
+      postR.castShadow = true;
+      shelfGroup.add(postR);
+    });
+
+    // Lower wooden shelf plank (holds 2 cats)
+    const lowerPlank = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.14, 4.25), woodMat);
+    lowerPlank.position.set(0, 0.52, 0);
+    lowerPlank.castShadow = true;
+    lowerPlank.receiveShadow = true;
+    shelfGroup.add(lowerPlank);
+
+    // Upper wooden shelf plank (holds 1 base cat + 1 unlockable 4th cat!)
+    const upperPlank = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.14, 4.25), woodMat);
+    upperPlank.position.set(0, 1.78, 0);
+    upperPlank.castShadow = true;
+    upperPlank.receiveShadow = true;
+    shelfGroup.add(upperPlank);
+
+    // Cute awning/top trim bar
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.1, 4.35), flatMat(0xf5e2c9));
+    topBar.position.set(0, 2.4, 0);
+    shelfGroup.add(topBar);
+
+    this.scene.add(shelfGroup);
+
     const slotPositions = [
-      new THREE.Vector3(2.55, 0, -0.85),
-      new THREE.Vector3(2.55, 0, 0.85),
-      new THREE.Vector3(2.55, 0, 2.55),
-      new THREE.Vector3(4.15, 0, 0.0),
+      new THREE.Vector3(2.95, 0.59, -0.3),  // lower left
+      new THREE.Vector3(2.95, 0.59, 1.65),  // lower right
+      new THREE.Vector3(2.95, 1.85, -0.3),  // upper left
+      new THREE.Vector3(2.95, 1.85, 1.65),  // upper right (4th unlockable!)
     ];
     const cushionColors = [0xffc7c7, 0xffe4a1, 0xbde6d5, 0xd4c6f5];
 
@@ -438,24 +477,24 @@ export class CozyShopScene {
       pen.position.copy(pos);
 
       const rim = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.76, 0.82, 0.34, 14),
+        new THREE.CylinderGeometry(0.62, 0.66, 0.18, 14),
         flatMat(0xdca87e)
       );
-      rim.position.y = 0.17;
+      rim.position.y = 0.09;
       rim.castShadow = true;
       rim.receiveShadow = true;
       pen.add(rim);
 
       const cushion = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.64, 0.68, 0.22, 14),
+        new THREE.CylinderGeometry(0.52, 0.56, 0.14, 14),
         flatMat(cushionColors[idx % cushionColors.length])
       );
-      cushion.position.y = 0.28;
+      cushion.position.y = 0.16;
       cushion.receiveShadow = true;
       pen.add(cushion);
 
       const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(0.88, 0.055, 8, 24),
+        new THREE.TorusGeometry(0.72, 0.055, 8, 24),
         new THREE.MeshBasicMaterial({ color: 0xffd166 })
       );
       ring.rotation.x = Math.PI * 0.5;
@@ -473,7 +512,7 @@ export class CozyShopScene {
         cat: null,
         breedId: null,
         respawnTimer: 0,
-        catAnchor: new THREE.Vector3(pos.x, 0.36, pos.z),
+        catAnchor: new THREE.Vector3(pos.x, pos.y + 0.22, pos.z),
         unlocked: idx < 3,
       });
     });
