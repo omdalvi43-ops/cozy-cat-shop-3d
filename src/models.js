@@ -448,7 +448,12 @@ export function createCatModel(breed, options = {}) {
     twitchingEar: -1,
     isBlinking: false,
     eyesClean: [true, true],
+    eyeHeal: [1, 1],
     fluffAmount: 0,
+    lookX: 0,
+    lookY: 0,
+    recoil: 0,
+    purrShiver: 0,
     dirtPatches: [],
     pests: [],
   };
@@ -469,8 +474,9 @@ export function attachGroomingMess(catRoot, dirtCount = 4, pestCount = 3) {
 
   st.mood = 'grumpy';
   st.eyesClean = [false, false];
+  st.eyeHeal = [0, 0];
   st.eyesOpen.forEach((eg) => {
-    if (eg.userData.irisMat) eg.userData.irisMat.color.setHex(0xd92638); // red irritated eyes like Image 2!
+    if (eg.userData.irisMat) eg.userData.irisMat.color.setHex(0xd92638);
   });
   st.eyeDrops.forEach((d) => {
     d.visible = true;
@@ -557,6 +563,7 @@ export function clearGroomingMess(catRoot) {
   st.dirtPatches = [];
   st.pests = [];
   st.eyesClean = [true, true];
+  st.eyeHeal = [1, 1];
   st.fluffAmount = 0;
   st.eyesOpen.forEach((eg) => {
     if (eg.userData.irisMat && eg.userData.normalHex !== undefined) {
@@ -576,27 +583,37 @@ export function updateCatAnimation(catRoot, dt, time) {
   if (!st) return;
 
   const breath = Math.sin(time * 2.9 + st.phase);
-  const fluffBoost = 1 + (st.fluffAmount || 0) * 0.08;
+  const fluffBoost = 1 + (st.fluffAmount || 0) * 0.085;
   st.bodyGroup.scale.y = (1 + breath * 0.028) * fluffBoost;
   st.bodyGroup.scale.x = (1 - breath * 0.012) * fluffBoost;
 
-  // Tail wag
-  const wagSpeed = st.mood === 'happy' ? 7.8 : st.mood === 'grumpy' ? 1.8 : 3.0;
-  const wagAmp = st.mood === 'happy' ? 0.38 : 0.18;
+  // Decay recoil & apply gentle purr shiver during drying/happy
+  st.recoil = Math.max(0, (st.recoil || 0) - dt * 3.8);
+  const shiver = (st.purrShiver || 0) * Math.sin(time * 48) * 0.014;
+  st.bodyGroup.position.x = shiver;
+  st.bodyGroup.position.y = Math.sin(st.recoil * Math.PI) * 0.035;
+
+  // Tail wag (realistic smooth sway -> excited wag when happy)
+  const wagSpeed = st.mood === 'happy' ? 8.2 : st.mood === 'grumpy' ? 1.6 : 2.8;
+  const wagAmp = st.mood === 'happy' ? 0.42 : 0.2;
   st.tailPivot.rotation.y = Math.sin(time * wagSpeed + st.phase) * wagAmp;
 
-  // Cute kitten head tilt & bob
+  // Smooth head tracking toward grooming tool/pointer + mood tilt
+  const trackYaw = Math.max(-0.34, Math.min(0.34, (st.lookX || 0) * 0.35));
+  const trackPitch = Math.max(-0.2, Math.min(0.2, -(st.lookY || 0) * 0.22));
+  st.headGroup.rotation.y += (trackYaw - st.headGroup.rotation.y) * Math.min(1, dt * 6);
+
   if (st.mood === 'happy') {
-    st.headGroup.rotation.z = Math.sin(time * 2.4 + st.phase) * 0.12;
-    st.headGroup.rotation.x = -0.04 + Math.sin(time * 4.8 + st.phase) * 0.035;
-    st.headGroup.position.y = 1.03 + Math.abs(Math.sin(time * 4.8 + st.phase)) * 0.02;
+    st.headGroup.rotation.z = Math.sin(time * 2.5 + st.phase) * 0.12;
+    st.headGroup.rotation.x = -0.05 + trackPitch + Math.sin(time * 4.8 + st.phase) * 0.03;
+    st.headGroup.position.y = 1.03 + Math.abs(Math.sin(time * 4.8 + st.phase)) * 0.022;
   } else if (st.mood === 'grumpy') {
-    st.headGroup.rotation.z = Math.sin(time * 1.3 + st.phase) * 0.05;
-    st.headGroup.rotation.x = 0.09;
+    st.headGroup.rotation.z = Math.sin(time * 1.3 + st.phase) * 0.05 + st.recoil * 0.14;
+    st.headGroup.rotation.x = 0.08 + trackPitch - st.recoil * 0.12;
     st.headGroup.position.y = 1.01;
   } else {
     st.headGroup.rotation.z = Math.sin(time * 1.2 + st.phase) * 0.07;
-    st.headGroup.rotation.x = Math.sin(time * 1.6 + st.phase) * 0.025;
+    st.headGroup.rotation.x = trackPitch + Math.sin(time * 1.6 + st.phase) * 0.025;
     st.headGroup.position.y = 1.03;
   }
 
@@ -629,14 +646,16 @@ export function updateCatAnimation(catRoot, dt, time) {
     }
   }
 
-  // Per-eye open / squint logic (show irritated red eyes when untreated!)
+  // Per-eye smooth color fade from irritated red -> healthy glossy iris!
+  const redCol = new THREE.Color(0xd92638);
   [0, 1].forEach((idx) => {
     const showBlink = st.isBlinking;
     st.eyesOpen[idx].visible = !showBlink;
     st.eyesSquint[idx].visible = showBlink;
     if (st.eyesOpen[idx].userData.irisMat) {
-      const targetHex = st.eyesClean[idx] ? st.eyesOpen[idx].userData.normalHex : 0xd92638;
-      st.eyesOpen[idx].userData.irisMat.color.setHex(targetHex);
+      const heal = st.eyeHeal ? st.eyeHeal[idx] : st.eyesClean[idx] ? 1 : 0;
+      const normalCol = new THREE.Color(st.eyesOpen[idx].userData.normalHex);
+      st.eyesOpen[idx].userData.irisMat.color.copy(redCol).lerp(normalCol, heal);
     }
     if (st.eyeDrops[idx].visible) {
       const pulse = 1 + Math.sin(time * 5.0 + idx) * 0.15;
