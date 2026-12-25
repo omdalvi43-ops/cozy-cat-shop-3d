@@ -41,8 +41,11 @@ class CozyCatShopGame {
     this.raycaster = new THREE.Raycaster();
     this.pointerNDC = new THREE.Vector2();
     this.pointerDown = false;
+    this.isTouch = false;
     this.groomPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -1.65);
     this.toolWorldPos = new THREE.Vector3(0, 2.1, 2.0);
+    this.prevToolX = 0;
+    this.toolTilt = 0;
     this.lastScrubPos = new THREE.Vector3();
 
     // Active customer & phase
@@ -51,9 +54,10 @@ class CozyCatShopGame {
     this.phaseTimer = 0;
     this.customer = null;
     this.groomCat = null;
-    this.groomStep = 'spray'; // 'spray' | 'dropper' | 'brush'
+    this.groomStep = 'spray'; // 'spray' | 'dropper' | 'brush' | 'dryer'
     this.groomElapsed = 0;
-    this.eyeProgress = 0;
+    this.eyeProgress = [0, 0];
+    this.dryerProgress = 0;
     this.pendingNextTimer = 0;
     this.penLabelEls = new Map();
 
@@ -78,10 +82,13 @@ class CozyCatShopGame {
       toolSpray: document.getElementById('tool-spray'),
       toolDropper: document.getElementById('tool-dropper'),
       toolBrush: document.getElementById('tool-brush'),
+      toolDryer: document.getElementById('tool-dryer'),
       thoughtBubble: document.getElementById('thought-bubble'),
       thoughtContent: document.getElementById('thought-content'),
-      eyeProgress: document.getElementById('eye-progress'),
-      eyeRingFill: document.getElementById('eye-ring-fill'),
+      eyeProgressLeft: document.getElementById('eye-progress-left'),
+      eyeRingFillLeft: document.getElementById('eye-ring-fill-left'),
+      eyeProgressRight: document.getElementById('eye-progress-right'),
+      eyeRingFillRight: document.getElementById('eye-ring-fill-right'),
       penLabels: document.getElementById('pen-labels'),
       floatingFX: document.getElementById('floating-fx'),
       adoptionBadge: document.getElementById('adoption-badge'),
@@ -186,7 +193,7 @@ class CozyCatShopGame {
     });
 
     // Tool dock buttons (auto-advance guides player, clicking also lets user focus current step)
-    [this.el.toolSpray, this.el.toolDropper, this.el.toolBrush].forEach((btn) => {
+    [this.el.toolSpray, this.el.toolDropper, this.el.toolBrush, this.el.toolDryer].forEach((btn) => {
       btn.addEventListener('click', () => {
         sound.unlock();
         if (this.phase !== 'groom') return;
@@ -384,10 +391,12 @@ class CozyCatShopGame {
     this.el.groomingUI.classList.add('hidden');
     this.el.adoptionBadge.classList.add('hidden');
     this.el.thoughtBubble.classList.add('hidden');
-    this.el.eyeProgress.classList.add('hidden');
+    this.el.eyeProgressLeft.classList.add('hidden');
+    this.el.eyeProgressRight.classList.add('hidden');
     this.tools.spray.visible = false;
     this.tools.dropper.visible = false;
     this.tools.brush.visible = false;
+    this.tools.dryer.visible = false;
     this.tools.carrier.visible = false;
     this.shopScene.penSlots.forEach((s) => (s.ring.visible = false));
   }
@@ -398,7 +407,8 @@ class CozyCatShopGame {
     if (this.customer.type === 'groom') {
       this.phase = 'groom';
       this.groomElapsed = 0;
-      this.eyeProgress = 0;
+      this.eyeProgress = [0, 0];
+      this.dryerProgress = 0;
       this.groomStep = 'spray';
 
       // Put messy cat on the grooming table
@@ -408,9 +418,7 @@ class CozyCatShopGame {
       this.groomCat = createCatModel(this.customer.wantedBreed, { mood: 'grumpy' });
       this.groomCat.position.copy(this.shopScene.anchors.groomTableTop);
       this.groomCat.scale.setScalar(1.06);
-      const dirtCount = 5;
-      const pestCount = 4;
-      attachGroomingMess(this.groomCat, dirtCount, pestCount);
+      attachGroomingMess(this.groomCat, 4, 3);
       this.shopScene.scene.add(this.groomCat);
 
       sound.playMeow(false);
@@ -445,12 +453,13 @@ class CozyCatShopGame {
   }
 
   _updateToolDock() {
-    const order = ['spray', 'dropper', 'brush'];
+    const order = ['spray', 'dropper', 'brush', 'dryer'];
     const curIdx = order.indexOf(this.groomStep);
     const map = {
       spray: this.el.toolSpray,
       dropper: this.el.toolDropper,
       brush: this.el.toolBrush,
+      dryer: this.el.toolDryer,
     };
 
     order.forEach((key, idx) => {
@@ -460,7 +469,6 @@ class CozyCatShopGame {
       btn.classList.toggle('locked', idx > curIdx);
     });
 
-    // Update step counter pill
     if (!this.groomCat) return;
     const st = this.groomCat.userData.catState;
     if (this.groomStep === 'spray') {
@@ -468,25 +476,34 @@ class CozyCatShopGame {
       const done = st.pests.filter((f) => !f.userData.alive).length;
       this.el.groomStepIcon.textContent = '🧴';
       this.el.groomStepText.textContent = `${done} / ${total}`;
-      this.el.eyeProgress.classList.add('hidden');
+      this.el.eyeProgressLeft.classList.add('hidden');
+      this.el.eyeProgressRight.classList.add('hidden');
     } else if (this.groomStep === 'dropper') {
+      const avg = Math.round(((this.eyeProgress[0] + this.eyeProgress[1]) / 2) * 100);
       this.el.groomStepIcon.textContent = '💧';
-      this.el.groomStepText.textContent = `${Math.round(this.eyeProgress * 100)}%`;
-      this.el.eyeProgress.classList.remove('hidden');
-      const offset = RING_CIRCUMFERENCE * (1 - this.eyeProgress);
-      this.el.eyeRingFill.style.strokeDashoffset = `${offset}`;
-    } else {
+      this.el.groomStepText.textContent = `${avg}%`;
+      this.el.eyeProgressLeft.classList.toggle('hidden', this.eyeProgress[0] >= 1);
+      this.el.eyeProgressRight.classList.toggle('hidden', this.eyeProgress[1] >= 1);
+      this.el.eyeRingFillLeft.style.strokeDashoffset = `${RING_CIRCUMFERENCE * (1 - this.eyeProgress[0])}`;
+      this.el.eyeRingFillRight.style.strokeDashoffset = `${RING_CIRCUMFERENCE * (1 - this.eyeProgress[1])}`;
+    } else if (this.groomStep === 'brush') {
       const total = st.dirtPatches.length;
       const done = st.dirtPatches.filter((p) => p.userData.progress >= 1).length;
       this.el.groomStepIcon.textContent = '🪮';
       this.el.groomStepText.textContent = `${done} / ${total}`;
-      this.el.eyeProgress.classList.add('hidden');
+      this.el.eyeProgressLeft.classList.add('hidden');
+      this.el.eyeProgressRight.classList.add('hidden');
+    } else {
+      this.el.groomStepIcon.textContent = '💨';
+      this.el.groomStepText.textContent = `${Math.round(this.dryerProgress * 100)}%`;
+      this.el.eyeProgressLeft.classList.add('hidden');
+      this.el.eyeProgressRight.classList.add('hidden');
     }
 
-    // Show matching 3D tool
     this.tools.spray.visible = this.groomStep === 'spray' && this.pointerDown;
     this.tools.dropper.visible = this.groomStep === 'dropper' && this.pointerDown;
     this.tools.brush.visible = this.groomStep === 'brush' && this.pointerDown;
+    this.tools.dryer.visible = this.groomStep === 'dryer' && this.pointerDown;
   }
 
   _pulseToolHint() {
@@ -502,13 +519,15 @@ class CozyCatShopGame {
   _onPointerDown(e) {
     if (!this.started || this.paused || this.shopOpen) return;
     sound.unlock();
+    this.isTouch = e.pointerType === 'touch';
     this._updatePointerNDC(e);
     this.pointerDown = true;
 
     if (this.phase === 'groom') {
       this._updateToolWorldPos();
+      this.prevToolX = this.toolWorldPos.x;
       this.lastScrubPos.copy(this.toolWorldPos);
-      this._applyGroomTool(0.08, true);
+      this._applyGroomTool(0.1, true);
       this._updateToolDock();
     } else if (this.phase === 'adopt') {
       this._tryAdoptPen();
@@ -516,13 +535,14 @@ class CozyCatShopGame {
   }
 
   _onPointerMove(e) {
+    this.isTouch = e.pointerType === 'touch';
     this._updatePointerNDC(e);
     this.shopScene.setCameraPivot(this.pointerNDC.x, this.pointerNDC.y);
 
     if (!this.pointerDown || this.paused || this.shopOpen) return;
     if (this.phase === 'groom') {
       this._updateToolWorldPos();
-      this._applyGroomTool(0.04, false);
+      this._applyGroomTool(0.055, false);
     }
   }
 
@@ -531,12 +551,15 @@ class CozyCatShopGame {
     this.tools.spray.visible = false;
     this.tools.dropper.visible = false;
     this.tools.brush.visible = false;
+    this.tools.dryer.visible = false;
   }
 
   _updatePointerNDC(e) {
     const rect = this.canvas.getBoundingClientRect();
     this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    // Small upward offset on touch so thumb doesn't block the cat underneath
+    const yOffsetPx = this.isTouch && this.phase === 'groom' ? 48 : 0;
+    this.pointerNDC.y = -((e.clientY - yOffsetPx - rect.top) / rect.height) * 2 + 1;
   }
 
   _updateToolWorldPos() {
@@ -545,39 +568,66 @@ class CozyCatShopGame {
     if (this.raycaster.ray.intersectPlane(this.groomPlane, hit)) {
       this.toolWorldPos.copy(hit);
     }
+    const velX = this.toolWorldPos.x - this.prevToolX;
+    this.prevToolX = this.toolWorldPos.x;
+    this.toolTilt += (Math.max(-0.55, Math.min(0.55, -velX * 3.8)) - this.toolTilt) * 0.25;
+
     const activeTool =
       this.groomStep === 'spray'
         ? this.tools.spray
         : this.groomStep === 'dropper'
         ? this.tools.dropper
-        : this.tools.brush;
+        : this.groomStep === 'brush'
+        ? this.tools.brush
+        : this.tools.dryer;
+
     activeTool.position.copy(this.toolWorldPos);
-    activeTool.position.y += 0.12;
+    activeTool.position.y += this.groomStep === 'brush' ? 0.08 : 0.14;
     activeTool.position.z += 0.28;
+
+    if (this.groomStep === 'spray') {
+      activeTool.rotation.z = 0.22 + this.toolTilt * 0.5;
+      if (activeTool.userData.trigger) {
+        activeTool.userData.trigger.rotation.z = this.pointerDown ? -0.18 : 0.28;
+      }
+    } else if (this.groomStep === 'dropper') {
+      activeTool.rotation.z = 0.34 + this.toolTilt * 0.35;
+      if (activeTool.userData.bulb) {
+        const sq = this.pointerDown ? 0.85 + Math.sin(this.elapsed * 18) * 0.12 : 1.0;
+        activeTool.userData.bulb.scale.set(0.95 / sq, 1.32 * sq, 0.95 / sq);
+      }
+    } else if (this.groomStep === 'brush') {
+      activeTool.rotation.z = this.toolTilt * 0.9;
+    } else {
+      activeTool.rotation.z = -0.12 + this.toolTilt * 0.55;
+    }
   }
 
   _applyGroomTool(dt, isTap) {
     if (!this.groomCat) return;
     const st = this.groomCat.userData.catState;
     const ray = this.raycaster.ray;
-    const sprayBonus = 1 + (this.state.upgrades.sprayRadius || 0) * 0.28;
-    const brushBonus = 1 + (this.state.upgrades.brushSpeed || 0) * 0.45;
+    const sprayBonus = 1 + (this.state.upgrades.sprayRadius || 0) * 0.32;
+    const brushBonus = 1 + (this.state.upgrades.brushSpeed || 0) * 0.4;
 
     if (this.groomStep === 'spray') {
       sound.playSpray();
-      this.shopScene.spawnParticles(this.toolWorldPos, 0xbef5e4, 2, 1.1, 0.85);
+      // Cone of soft white/mint mist particles
+      this.shopScene.spawnParticles(this.toolWorldPos, 0xc7f9eb, 2, 1.4, 0.9);
+      this.shopScene.spawnParticles(this.toolWorldPos, 0xffffff, 1, 1.1, 0.7);
 
       let remaining = 0;
-      const hitRadius = 0.46 * sprayBonus;
+      const hitRadius = 0.72 * sprayBonus; // generous satisfying hitbox!
       st.pests.forEach((fly) => {
         if (!fly.userData.alive) return;
         const flyWorld = new THREE.Vector3();
         fly.getWorldPosition(flyWorld);
-        if (ray.distanceToPoint(flyWorld) < hitRadius || flyWorld.distanceTo(this.toolWorldPos) < hitRadius * 1.15) {
+        if (ray.distanceToPoint(flyWorld) < hitRadius || flyWorld.distanceTo(this.toolWorldPos) < hitRadius * 1.1) {
           fly.userData.alive = false;
-          fly.visible = false;
-          this.shopScene.spawnParticles(flyWorld, 0xffffff, 8, 1.8, 0.9);
-          sound.playPop(760);
+          fly.userData.dying = true;
+          fly.userData.dieTimer = 0;
+          this.shopScene.spawnParticles(flyWorld, 0xffffff, 9, 1.9, 0.95);
+          sound.playPop(780);
           this._spawnFloatPop(flyWorld, '✨');
         } else {
           remaining++;
@@ -588,38 +638,46 @@ class CozyCatShopGame {
       if (remaining === 0) {
         this.groomStep = 'dropper';
         st.mood = 'watery';
-        sound.playPop(680);
+        sound.playChime();
         this._updateToolDock();
       }
     } else if (this.groomStep === 'dropper') {
-      // Check proximity to cat's eyes in world space
-      const eyeCenter = new THREE.Vector3();
-      st.headGroup.getWorldPosition(eyeCenter);
-      eyeCenter.z += 0.26;
-      const dist = ray.distanceToPoint(eyeCenter);
-
-      if (dist < 0.72) {
-        sound.playDropper();
-        this.eyeProgress = Math.min(1, this.eyeProgress + dt * 0.95);
-        if (Math.random() < 0.35) {
-          this.shopScene.spawnParticles(eyeCenter, 0x8be0ff, 2, 1.2, 0.75);
+      // Generous per-eye hitboxes (left = 0, right = 1)
+      let bothDone = true;
+      [0, 1].forEach((idx) => {
+        if (this.eyeProgress[idx] >= 1) return;
+        bothDone = false;
+        const eyeWorld = new THREE.Vector3();
+        st.eyesOpen[idx].getWorldPosition(eyeWorld);
+        const dist = ray.distanceToPoint(eyeWorld);
+        if (dist < 0.75 || eyeWorld.distanceTo(this.toolWorldPos) < 0.85) {
+          sound.playDropper();
+          this.eyeProgress[idx] = Math.min(1, this.eyeProgress[idx] + dt * 2.1); // snappy ~0.48s per eye!
+          if (Math.random() < 0.5) {
+            this.shopScene.spawnParticles(eyeWorld.clone().add(new THREE.Vector3(0, 0.25, 0.08)), 0x67d0ff, 2, 0.9, 0.7);
+          }
+          if (this.eyeProgress[idx] >= 1) {
+            st.eyesClean[idx] = true;
+            st.eyeDrops[idx].visible = false;
+            this.shopScene.spawnParticles(eyeWorld, 0xffe67d, 8, 1.9, 0.95);
+            sound.playPop(920);
+          }
         }
+      });
+
+      this._updateToolDock();
+      if (this.eyeProgress[0] >= 1 && this.eyeProgress[1] >= 1) {
+        st.mood = 'neutral';
+        sound.playTwinkle();
+        this.groomStep = 'brush';
         this._updateToolDock();
-
-        if (this.eyeProgress >= 1) {
-          st.eyeDrops.forEach((d) => (d.visible = false));
-          st.mood = 'neutral';
-          this.shopScene.spawnParticles(eyeCenter, 0xfff3a1, 14, 2.0, 1.0);
-          sound.playSuccess();
-          this.groomStep = 'brush';
-          this._updateToolDock();
-        }
       }
     } else if (this.groomStep === 'brush') {
       const moveDist = this.toolWorldPos.distanceTo(this.lastScrubPos);
       this.lastScrubPos.copy(this.toolWorldPos);
-      const scrubPower = (isTap ? 0.34 : Math.max(0.06, moveDist * 1.15)) * brushBonus;
-      if (moveDist > 0.02 || isTap) {
+      // Fast, satisfying scrub speed!
+      const scrubPower = (isTap ? 0.55 : Math.max(0.18, moveDist * 2.2)) * brushBonus;
+      if (moveDist > 0.015 || isTap) {
         sound.playScrub();
       }
 
@@ -628,16 +686,17 @@ class CozyCatShopGame {
         if (patch.userData.progress >= 1) return;
         const pWorld = new THREE.Vector3();
         patch.getWorldPosition(pWorld);
-        if (ray.distanceToPoint(pWorld) < 0.56) {
+        if (ray.distanceToPoint(pWorld) < 0.78 || pWorld.distanceTo(this.toolWorldPos) < 0.85) {
           patch.userData.progress = Math.min(1, patch.userData.progress + scrubPower);
           const left = 1 - patch.userData.progress;
           patch.scale.copy(patch.userData.baseScale).multiplyScalar(Math.max(0.01, left));
-          if (Math.random() < 0.45) {
-            this.shopScene.spawnParticles(pWorld, 0x9c6d49, 2, 1.1, 0.65);
+          if (Math.random() < 0.55) {
+            const pColor = patch.userData.isLeaf ? 0x73b052 : 0x9c6d49;
+            this.shopScene.spawnParticles(pWorld, pColor, 2, 1.35, 0.72);
           }
           if (patch.userData.progress >= 1) {
             patch.visible = false;
-            this.shopScene.spawnParticles(pWorld, 0xffe896, 8, 1.6, 0.9);
+            this.shopScene.spawnParticles(pWorld, 0xffe896, 8, 1.7, 0.9);
             sound.playPop(820);
           }
         }
@@ -646,7 +705,30 @@ class CozyCatShopGame {
 
       this._updateToolDock();
       if (remaining === 0) {
-        this._finishGrooming();
+        sound.playSparkleArpeggio();
+        this.groomStep = 'dryer';
+        this.dryerProgress = 0;
+        st.mood = 'happy';
+        this._updateToolDock();
+      }
+    } else if (this.groomStep === 'dryer') {
+      const catCenter = new THREE.Vector3();
+      st.bodyGroup.getWorldPosition(catCenter);
+      catCenter.y += 0.55;
+      if (ray.distanceToPoint(catCenter) < 1.35) {
+        sound.playWhoosh();
+        this.dryerProgress = Math.min(1, this.dryerProgress + dt * 0.9); // quick ~1.1s fluffy finish!
+        st.fluffAmount = this.dryerProgress;
+        if (Math.random() < 0.5) {
+          this.shopScene.spawnParticles(catCenter, 0xfff5b8, 2, 1.5, 0.85);
+        }
+        if (Math.random() < 0.25) {
+          this._spawnFloatPop(catCenter.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.7, 0.4, 0.2)), '💖');
+        }
+        this._updateToolDock();
+        if (this.dryerProgress >= 1) {
+          this._finishGrooming();
+        }
       }
     }
   }
@@ -726,8 +808,15 @@ class CozyCatShopGame {
     this.phaseTimer = 1.6;
     this.el.groomingUI.classList.add('hidden');
     this.el.adoptionBadge.classList.add('hidden');
-    this.el.eyeProgress.classList.add('hidden');
+    this.el.eyeProgressLeft.classList.add('hidden');
+    this.el.eyeProgressRight.classList.add('hidden');
     this.el.thoughtBubble.classList.add('hidden');
+    this.tools.spray.visible = false;
+    this.tools.dropper.visible = false;
+    this.tools.brush.visible = false;
+    this.tools.dryer.visible = false;
+    this.tools.carrier.position.copy(this.shopScene.anchors.carrierSpot);
+    this.tools.carrier.visible = true;
     this.shopScene.penSlots.forEach((s) => (s.ring.visible = false));
     this.shopScene.setCameraMode('overview');
 
@@ -768,18 +857,24 @@ class CozyCatShopGame {
       }
     }
 
-    // Eye progress ring anchored near cat eyes
+    // Dual eye progress rings anchored directly over cat's left & right eyes
     if (this.phase === 'groom' && this.groomStep === 'dropper' && this.groomCat) {
       const st = this.groomCat.userData.catState;
-      const eyePos = new THREE.Vector3();
-      st.headGroup.getWorldPosition(eyePos);
-      eyePos.y += 0.1;
-      eyePos.z += 0.32;
-      const s = this.shopScene.projectToScreen(eyePos);
-      if (s.visible) {
-        this.el.eyeProgress.style.left = `${s.x}px`;
-        this.el.eyeProgress.style.top = `${s.y}px`;
-      }
+      const els = [this.el.eyeProgressLeft, this.el.eyeProgressRight];
+      [0, 1].forEach((idx) => {
+        if (this.eyeProgress[idx] >= 1) {
+          els[idx].classList.add('hidden');
+          return;
+        }
+        const eyePos = new THREE.Vector3();
+        st.eyesOpen[idx].getWorldPosition(eyePos);
+        const s = this.shopScene.projectToScreen(eyePos);
+        if (s.visible) {
+          els[idx].classList.remove('hidden');
+          els[idx].style.left = `${s.x}px`;
+          els[idx].style.top = `${s.y}px`;
+        }
+      });
     }
 
     // Pen labels (visible in overview/adopt mode)
@@ -853,7 +948,7 @@ class CozyCatShopGame {
       this.groomElapsed += dt;
       const pct = Math.max(0, 1 - this.groomElapsed / (GROOM_TIME_BONUS_MAX * 1.15));
       this.el.groomTimerFill.style.width = `${pct * 100}%`;
-      if (this.pointerDown && this.groomStep === 'dropper') {
+      if (this.pointerDown && (this.groomStep === 'dropper' || this.groomStep === 'dryer')) {
         this._applyGroomTool(dt, false);
       }
     } else if (this.phase === 'celebrate') {
