@@ -13,6 +13,7 @@ class SoundEngine {
     this._lastSpray = 0;
     this._lastScrub = 0;
     this._lastDrop = 0;
+    this._lastWhoosh = 0;
   }
 
   unlock() {
@@ -266,6 +267,94 @@ class SoundEngine {
     osc.start(now);
     osc.stop(now + 0.2);
   }
+
+  playChime() {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    [783.99, 1046.5].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      const t = now + i * 0.06;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.2, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.28);
+    });
+  }
+
+  playTwinkle() {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    [987.77, 1318.51, 1567.98].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      const t = now + i * 0.055;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.18, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    });
+  }
+
+  playSparkleArpeggio() {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    [659.25, 783.99, 1046.5, 1318.51, 1567.98].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + i * 0.05;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.17, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    });
+  }
+
+  playWhoosh() {
+    if (!this._ready() || !this.noiseBuffer) return;
+    const nowMs = performance.now();
+    if (nowMs - this._lastWhoosh < 130) return;
+    this._lastWhoosh = nowMs;
+
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = new THREE_SAFE_NOOP(this.ctx.createBiquadFilter());
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(680, now);
+    filter.Q.setValueAtTime(0.9, now);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.22, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    src.start(now);
+    src.stop(now + 0.18);
+  }
+}
+
+function THREE_SAFE_NOOP(v) {
+  return v;
 }
 
 export const sound = new SoundEngine();
