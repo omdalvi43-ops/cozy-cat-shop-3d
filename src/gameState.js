@@ -125,8 +125,8 @@ export const CUSTOMER_ARCHETYPES = [
 export const UPGRADE_DEFS = [
   {
     id: 'sprayRadius',
-    name: 'Bigger Spray',
-    desc: 'Wider pest mist radius',
+    name: 'Wide Spray Nozzle',
+    desc: 'Bigger pest-clearing radius',
     icon: '🧴',
     baseCost: 45,
     maxLevel: 3,
@@ -134,8 +134,8 @@ export const UPGRADE_DEFS = [
   },
   {
     id: 'brushSpeed',
-    name: 'Faster Brush',
-    desc: 'Scrubs mud twice as fast',
+    name: 'Soft Silk Brush',
+    desc: 'Clears mud 40% faster',
     icon: '🪮',
     baseCost: 50,
     maxLevel: 3,
@@ -143,8 +143,8 @@ export const UPGRADE_DEFS = [
   },
   {
     id: 'extraPen',
-    name: 'Extra Cat Bed',
-    desc: 'Adds a 4th adoption bed',
+    name: 'Extra Shelf Spot',
+    desc: 'Adds a 4th cat cushion',
     icon: '🛏️',
     baseCost: 110,
     maxLevel: 1,
