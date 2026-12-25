@@ -124,8 +124,8 @@ body {
   position: absolute;
   left: 0;
   top: 0;
-  width: 68px;
-  height: 68px;
+  width: 56px;
+  height: 56px;
   transform: translate(-50%, -50%);
   display: flex;
   align-items: center;
@@ -134,8 +134,8 @@ body {
 }
 
 .progress-ring {
-  width: 68px;
-  height: 68px;
+  width: 56px;
+  height: 56px;
   transform: rotate(-90deg);
 }
 
