@@ -1,0 +1,793 @@
+import * as THREE from 'three';
+
+const furTextureCache = new Map();
+
+function flatMat(color, roughness = 0.85, extra = {}) {
+  return new THREE.MeshStandardMaterial({
+    color,
+    roughness,
+    metalness: 0.03,
+    flatShading: true,
+    ...extra,
+  });
+}
+
+function softFurMat(map, color = 0xffffff, roughness = 0.88) {
+  return new THREE.MeshStandardMaterial({
+    color,
+    map,
+    roughness,
+    metalness: 0.02,
+    flatShading: false,
+  });
+}
+
+function setShadow(obj, cast = true, receive = true) {
+  obj.traverse((child) => {
+    if (child.isMesh) {
+      child.castShadow = cast;
+      child.receiveShadow = receive;
+    }
+  });
+  return obj;
+}
+
+/**
+ * Generates a soft procedural fur CanvasTexture with tabby stripes,
+ * mottled hairs, cheek marks, and white chest highlights.
+ */
+function getFurTexture(breed, variant = 'body') {
+  const key = `${breed.id}_${variant}`;
+  if (furTextureCache.has(key)) return furTextureCache.get(key);
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  // Base coat fill
+  ctx.fillStyle = breed.baseHex;
+  ctx.fillRect(0, 0, size, size);
+
+  // Calico soft color patches
+  if (breed.hasCalico) {
+    ctx.fillStyle = breed.stripeHex;
+    ctx.beginPath();
+    ctx.ellipse(size * 0.25, size * 0.35, 65, 50, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = breed.patchHex;
+    ctx.beginPath();
+    ctx.ellipse(size * 0.78, size * 0.42, 62, 48, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Tabby stripes
+  if (breed.hasTabby) {
+    ctx.strokeStyle = breed.stripeHex;
+    ctx.lineCap = 'round';
+    if (variant === 'head') {
+      // Forehead tabby "M" stripes
+      ctx.globalAlpha = 0.78;
+      ctx.lineWidth = 8;
+      const cx = size * 0.5;
+      for (let i = -2; i <= 2; i++) {
+        ctx.beginPath();
+        ctx.moveTo(cx + i * 20, size * 0.08);
+        ctx.quadraticCurveTo(cx + i * 16, size * 0.26, cx + i * 26, size * 0.42);
+        ctx.stroke();
+      }
+      // Cheek stripes radiating outward
+      ctx.lineWidth = 6;
+      [-1, 1].forEach((side) => {
+        for (let r = 0; r < 3; r++) {
+          ctx.beginPath();
+          ctx.moveTo(cx + side * 44, size * (0.48 + r * 0.08));
+          ctx.quadraticCurveTo(
+            cx + side * 88,
+            size * (0.46 + r * 0.1),
+            cx + side * 116,
+            size * (0.55 + r * 0.1)
+          );
+          ctx.stroke();
+        }
+      });
+    } else {
+      // Body & leg mackerel tabby markings
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = 10;
+      for (let y = 18; y < size; y += 28) {
+        ctx.beginPath();
+        ctx.moveTo(0, y + 6);
+        ctx.bezierCurveTo(size * 0.3, y - 10, size * 0.7, y + 14, size, y - 2);
+        ctx.stroke();
+      }
+      // Subtle vertical spotting on chest area
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = breed.stripeHex;
+      for (let i = 0; i < 18; i++) {
+        const sx = size * (0.15 + ((i * 37) % 70) / 100);
+        const sy = size * (0.18 + ((i * 53) % 68) / 100);
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, 8, 5, (i % 3) * 0.4 - 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Soft white fur highlight streaks / grain for realistic plush feel
+  for (let i = 0; i < 950; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const len = 5 + Math.random() * 10;
+    const light = Math.random() > 0.45;
+    ctx.strokeStyle = light ? 'rgba(255,255,255,0.22)' : 'rgba(60,40,25,0.12)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (Math.random() - 0.5) * 3, y + len);
+    ctx.stroke();
+  }
+
+  // Light chest / belly gradient for head & torso
+  if (variant === 'chest') {
+    const grad = ctx.createRadialGradient(
+      size * 0.5,
+      size * 0.45,
+      8,
+      size * 0.5,
+      size * 0.45,
+      size * 0.45
+    );
+    grad.addColorStop(0, breed.lightHex);
+    grad.addColorStop(0.55, 'rgba(255,255,255,0.35)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  furTextureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Smooth, cute upright sitting kitten model inspired by mobile pet-sim style:
+ * big glossy eyes, tabby fur textures, white paws/chest, whiskers, and lively animations.
+ */
+export function createCatModel(breed, options = {}) {
+  const root = new THREE.Group();
+  root.userData.breedId = breed.id;
+
+  const bodyTex = getFurTexture(breed, 'body');
+  const headTex = getFurTexture(breed, 'head');
+  const chestTex = getFurTexture(breed, 'chest');
+
+  const bodyMat = softFurMat(bodyTex);
+  const headMat = softFurMat(headTex);
+  const chestMat = softFurMat(chestTex);
+  const whiteFurMat = new THREE.MeshStandardMaterial({
+    color: breed.lightHex,
+    roughness: 0.85,
+    metalness: 0.02,
+  });
+  const earInnerMat = new THREE.MeshStandardMaterial({
+    color: breed.earInnerHex,
+    roughness: 0.82,
+  });
+  const noseMat = new THREE.MeshStandardMaterial({
+    color: breed.noseHex,
+    roughness: 0.45,
+  });
+  const lipMat = new THREE.MeshStandardMaterial({
+    color: 0xe6a5ad,
+    roughness: 0.55,
+  });
+  const eyeRimMat = new THREE.MeshStandardMaterial({
+    color: breed.eyeRimHex,
+    roughness: 0.5,
+  });
+  const eyeIrisMat = new THREE.MeshStandardMaterial({
+    color: breed.eyeHex,
+    roughness: 0.12,
+    metalness: 0.12,
+  });
+  const pupilMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0b0f,
+    roughness: 0.08,
+    metalness: 0.15,
+  });
+  const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const squintMat = new THREE.MeshStandardMaterial({ color: breed.eyeRimHex, roughness: 0.65 });
+  const whiskerMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  // Upright sitting torso (pear/plump kitten silhouette)
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.36, 20, 16), bodyMat);
+  torso.scale.set(0.95, 1.24, 0.92);
+  torso.position.set(0, 0.46, -0.02);
+  bodyGroup.add(torso);
+
+  // Soft plush chest bib
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 14), chestMat);
+  chest.scale.set(0.92, 1.12, 0.65);
+  chest.position.set(0, 0.52, 0.22);
+  bodyGroup.add(chest);
+
+  // Rounded sitting haunches / back legs peeking at sides
+  [-1, 1].forEach((side) => {
+    const haunch = new THREE.Mesh(new THREE.SphereGeometry(0.23, 14, 12), bodyMat);
+    haunch.scale.set(0.85, 0.9, 1.12);
+    haunch.position.set(side * 0.24, 0.26, -0.14);
+    bodyGroup.add(haunch);
+
+    const backPaw = new THREE.Mesh(
+      new THREE.SphereGeometry(0.115, 12, 10),
+      breed.hasSocks ? whiteFurMat : bodyMat
+    );
+    backPaw.scale.set(0.95, 0.65, 1.28);
+    backPaw.position.set(side * 0.29, 0.08, 0.0);
+    bodyGroup.add(backPaw);
+  });
+
+  // Upright front legs & chubby rounded white paws (classic sitting kitten pose!)
+  const frontPawMat = breed.hasSocks ? whiteFurMat : bodyMat;
+  [-1, 1].forEach((side) => {
+    const legUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.46, 14), bodyMat);
+    legUpper.position.set(side * 0.155, 0.34, 0.2);
+    legUpper.rotation.x = -0.06;
+    legUpper.rotation.z = side * -0.04;
+    bodyGroup.add(legUpper);
+
+    const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.108, 0.18, 14), frontPawMat);
+    sock.position.set(side * 0.16, 0.15, 0.22);
+    bodyGroup.add(sock);
+
+    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.125, 14, 12), frontPawMat);
+    paw.scale.set(1.02, 0.68, 1.28);
+    paw.position.set(side * 0.165, 0.082, 0.28);
+    bodyGroup.add(paw);
+  });
+
+  // Soft neck cuff
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.18, 16), chestMat);
+  neck.position.set(0, 0.78, 0.04);
+  bodyGroup.add(neck);
+
+  // Cute big expressive kitten head
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 1.03, 0.1);
+  bodyGroup.add(headGroup);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.39, 24, 20), headMat);
+  head.scale.set(1.09, 0.96, 1.0);
+  headGroup.add(head);
+
+  // Soft plump cheeks
+  [-1, 1].forEach((side) => {
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.165, 14, 12), whiteFurMat);
+    cheek.scale.set(1.0, 0.82, 0.78);
+    cheek.position.set(side * 0.16, -0.11, 0.26);
+    headGroup.add(cheek);
+  });
+
+  // Muzzle bridge & chin
+  const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 12), whiteFurMat);
+  muzzle.scale.set(1.22, 0.86, 0.82);
+  muzzle.position.set(0, -0.105, 0.31);
+  headGroup.add(muzzle);
+
+  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 10), whiteFurMat);
+  chin.scale.set(1.1, 0.68, 0.75);
+  chin.position.set(0, -0.185, 0.3);
+  headGroup.add(chin);
+
+  // Tiny pink lower smile lip
+  const smile = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), lipMat);
+  smile.scale.set(1.2, 0.45, 0.55);
+  smile.position.set(0, -0.15, 0.365);
+  headGroup.add(smile);
+
+  // Triangular soft pink nose
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), noseMat);
+  nose.scale.set(1.18, 0.82, 0.72);
+  nose.position.set(0, -0.055, 0.39);
+  headGroup.add(nose);
+
+  // Delicate white whiskers (3 per side)
+  [-1, 1].forEach((side) => {
+    for (let i = -1; i <= 1; i++) {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.0025, 0.28, 4), whiskerMat);
+      w.position.set(side * 0.25, -0.11 + i * 0.032, 0.31);
+      w.rotation.z = side * (Math.PI * 0.5 + i * 0.16);
+      w.rotation.y = side * -0.25;
+      headGroup.add(w);
+    }
+  });
+
+  // Soft pointed kitten ears with pink inner lining (saved for twitch animation!)
+  const ears = [];
+  [-1, 1].forEach((side) => {
+    const ear = new THREE.Group();
+    ear.position.set(side * 0.26, 0.27, 0.01);
+    ear.rotation.z = -side * 0.32;
+    ear.rotation.x = 0.1;
+
+    const outer = new THREE.Mesh(new THREE.ConeGeometry(0.155, 0.3, 14), headMat);
+    outer.scale.set(1.0, 1.0, 0.65);
+    outer.position.y = 0.1;
+    ear.add(outer);
+
+    const inner = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.2, 12), earInnerMat);
+    inner.scale.set(1.0, 1.0, 0.45);
+    inner.position.set(0, 0.08, 0.045);
+    ear.add(inner);
+
+    headGroup.add(ear);
+    ears.push(ear);
+  });
+
+  // Big glossy kitten eyes (signature look from the reference image!)
+  const eyesOpen = [];
+  const eyesSquint = [];
+  const eyeDrops = [];
+
+  [-1, 1].forEach((side) => {
+    const eyeGroup = new THREE.Group();
+    eyeGroup.position.set(side * 0.155, 0.045, 0.32);
+
+    // Subtle dark eyeliner rim
+    const rim = new THREE.Mesh(new THREE.SphereGeometry(0.106, 16, 14), eyeRimMat);
+    rim.scale.set(1.06, 1.04, 0.56);
+    eyeGroup.add(rim);
+
+    // Deep glossy iris
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.096, 16, 14), eyeIrisMat);
+    iris.scale.set(1.02, 1.02, 0.58);
+    iris.position.z = 0.012;
+    eyeGroup.add(iris);
+
+    // Big adorable dark pupil
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.072, 14, 12), pupilMat);
+    pupil.scale.set(1.0, 1.0, 0.5);
+    pupil.position.z = 0.036;
+    eyeGroup.add(pupil);
+
+    // Primary bright specular catchlight
+    const glint1 = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), glintMat);
+    glint1.position.set(0.032, 0.036, 0.072);
+    eyeGroup.add(glint1);
+
+    // Secondary smaller catchlight for wet glossy life-like look
+    const glint2 = new THREE.Mesh(new THREE.SphereGeometry(0.011, 6, 6), glintMat);
+    glint2.position.set(-0.028, -0.028, 0.072);
+    eyeGroup.add(glint2);
+
+    headGroup.add(eyeGroup);
+    eyesOpen.push(eyeGroup);
+
+    // Squinting / blinking curved lid
+    const squint = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.028, 0.045), squintMat);
+    squint.position.set(side * 0.155, 0.04, 0.36);
+    squint.rotation.z = side * 0.2;
+    squint.visible = false;
+    headGroup.add(squint);
+    eyesSquint.push(squint);
+
+    // Watery tear sparkle for grooming step 2
+    const tearMat = new THREE.MeshStandardMaterial({
+      color: 0x7fd8ff,
+      roughness: 0.1,
+      transparent: true,
+      opacity: 0.92,
+      emissive: 0x3aa8dd,
+      emissiveIntensity: 0.3,
+    });
+    const tear = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), tearMat);
+    tear.scale.set(0.85, 1.25, 0.85);
+    tear.position.set(side * 0.2, -0.06, 0.36);
+    tear.visible = false;
+    headGroup.add(tear);
+    eyeDrops.push(tear);
+  });
+
+  // Soft curved tail peeking from behind
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, 0.22, -0.32);
+  bodyGroup.add(tailPivot);
+
+  const tailSeg1 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.078, 0.42, 10), bodyMat);
+  tailSeg1.position.set(0.08, 0.1, -0.18);
+  tailSeg1.rotation.x = -1.05;
+  tailSeg1.rotation.z = -0.35;
+  tailPivot.add(tailSeg1);
+
+  const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), bodyMat);
+  tailTip.position.set(0.18, 0.22, -0.36);
+  tailPivot.add(tailTip);
+
+  // Hitbox helper for easy tapping/raycasting
+  const hitBox = new THREE.Mesh(
+    new THREE.SphereGeometry(0.76, 8, 6),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  hitBox.position.set(0, 0.65, 0.1);
+  hitBox.userData.catRoot = root;
+  root.add(hitBox);
+
+  const state = {
+    bodyGroup,
+    headGroup,
+    tailPivot,
+    ears,
+    eyesOpen,
+    eyesSquint,
+    eyeDrops,
+    mood: options.mood || 'neutral',
+    phase: Math.random() * Math.PI * 2,
+    blinkTimer: 1.5 + Math.random() * 2.5,
+    twitchTimer: 2.2 + Math.random() * 3.0,
+    twitchingEar: -1,
+    isBlinking: false,
+    dirtPatches: [],
+    pests: [],
+  };
+
+  root.userData.catState = state;
+  root.userData.hitBox = hitBox;
+  setShadow(root, true, true);
+
+  return root;
+}
+
+/**
+ * Adds groomable mud patches and buzzing flies onto a kitten model.
+ */
+export function attachGroomingMess(catRoot, dirtCount = 5, pestCount = 4) {
+  const st = catRoot.userData.catState;
+  clearGroomingMess(catRoot);
+
+  st.mood = 'grumpy';
+  st.eyeDrops.forEach((d) => {
+    d.visible = true;
+  });
+
+  const dirtSpots = [
+    new THREE.Vector3(0.26, 0.56, 0.24),
+    new THREE.Vector3(-0.24, 0.54, 0.25),
+    new THREE.Vector3(0.04, 0.44, 0.34),
+    new THREE.Vector3(-0.22, 0.96, 0.36),
+    new THREE.Vector3(0.24, 0.92, 0.34),
+    new THREE.Vector3(0.0, 0.72, 0.32),
+  ];
+
+  const mudColors = [0x7d5536, 0x6b472d, 0x8a6140];
+  for (let i = 0; i < Math.min(dirtCount, dirtSpots.length); i++) {
+    const mat = flatMat(mudColors[i % mudColors.length], 0.95);
+    const patch = new THREE.Mesh(new THREE.SphereGeometry(0.125, 8, 7), mat);
+    patch.scale.set(1.18, 0.48, 0.88);
+    patch.position.copy(dirtSpots[i]);
+    patch.lookAt(0, 0.65, 0.8);
+    patch.userData.progress = 0;
+    patch.userData.baseScale = patch.scale.clone();
+    patch.castShadow = false;
+    catRoot.add(patch);
+    st.dirtPatches.push(patch);
+  }
+
+  const flyMat = flatMat(0x2a2626, 0.6);
+  const wingMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
+  });
+
+  for (let i = 0; i < pestCount; i++) {
+    const fly = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.052, 6, 5), flyMat);
+    fly.add(body);
+
+    const w1 = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.055), wingMat);
+    w1.position.set(0.048, 0.036, 0);
+    w1.rotation.x = Math.PI * 0.3;
+    fly.add(w1);
+
+    const w2 = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.055), wingMat);
+    w2.position.set(-0.048, 0.036, 0);
+    w2.rotation.x = Math.PI * 0.3;
+    fly.add(w2);
+
+    const angle = (i / pestCount) * Math.PI * 2;
+    fly.userData = {
+      alive: true,
+      angle,
+      radius: 0.58 + (i % 2) * 0.16,
+      height: 0.92 + (i % 3) * 0.22,
+      speed: 2.0 + (i % 2) * 0.6,
+      wings: [w1, w2],
+    };
+    catRoot.add(fly);
+    st.pests.push(fly);
+  }
+}
+
+export function clearGroomingMess(catRoot) {
+  const st = catRoot.userData.catState;
+  st.dirtPatches.forEach((p) => catRoot.remove(p));
+  st.pests.forEach((f) => catRoot.remove(f));
+  st.dirtPatches = [];
+  st.pests = [];
+  st.eyeDrops.forEach((d) => {
+    d.visible = false;
+  });
+}
+
+/**
+ * Updates lively kitten breathing, blinking, ear twitch, head tilt, tail wag & orbiting flies.
+ */
+export function updateCatAnimation(catRoot, dt, time) {
+  const st = catRoot.userData.catState;
+  if (!st) return;
+
+  const breath = Math.sin(time * 2.9 + st.phase);
+  st.bodyGroup.scale.y = 1 + breath * 0.028;
+  st.bodyGroup.scale.x = 1 - breath * 0.012;
+
+  // Tail wag
+  const wagSpeed = st.mood === 'happy' ? 7.8 : st.mood === 'grumpy' ? 1.8 : 3.0;
+  const wagAmp = st.mood === 'happy' ? 0.38 : 0.18;
+  st.tailPivot.rotation.y = Math.sin(time * wagSpeed + st.phase) * wagAmp;
+
+  // Cute kitten head tilt & bob
+  if (st.mood === 'happy') {
+    st.headGroup.rotation.z = Math.sin(time * 2.4 + st.phase) * 0.12;
+    st.headGroup.rotation.x = -0.04 + Math.sin(time * 4.8 + st.phase) * 0.035;
+    st.headGroup.position.y = 1.03 + Math.abs(Math.sin(time * 4.8 + st.phase)) * 0.02;
+  } else if (st.mood === 'grumpy') {
+    st.headGroup.rotation.z = Math.sin(time * 1.3 + st.phase) * 0.05;
+    st.headGroup.rotation.x = 0.09;
+    st.headGroup.position.y = 1.01;
+  } else {
+    st.headGroup.rotation.z = Math.sin(time * 1.2 + st.phase) * 0.07;
+    st.headGroup.rotation.x = Math.sin(time * 1.6 + st.phase) * 0.025;
+    st.headGroup.position.y = 1.03;
+  }
+
+  // Cute occasional ear twitch
+  st.twitchTimer -= dt;
+  if (st.twitchTimer <= 0) {
+    if (st.twitchingEar >= 0) {
+      st.ears[st.twitchingEar].rotation.z = (st.twitchingEar === 0 ? 1 : -1) * 0.32;
+      st.twitchingEar = -1;
+      st.twitchTimer = 2.6 + Math.random() * 3.0;
+    } else {
+      st.twitchingEar = Math.random() > 0.5 ? 0 : 1;
+      st.twitchTimer = 0.14;
+    }
+  }
+  if (st.twitchingEar >= 0) {
+    const base = (st.twitchingEar === 0 ? 1 : -1) * 0.32;
+    st.ears[st.twitchingEar].rotation.z = base + Math.sin(time * 55) * 0.18;
+  }
+
+  // Blinking logic
+  st.blinkTimer -= dt;
+  if (st.blinkTimer <= 0) {
+    if (st.isBlinking) {
+      st.isBlinking = false;
+      st.blinkTimer = 2.0 + Math.random() * 2.8;
+    } else {
+      st.isBlinking = true;
+      st.blinkTimer = 0.15;
+    }
+  }
+
+  const forceSquint = st.mood === 'grumpy' || st.mood === 'watery';
+  const showSquint = st.isBlinking || forceSquint;
+  st.eyesOpen.forEach((e) => {
+    e.visible = !showSquint;
+  });
+  st.eyesSquint.forEach((s) => {
+    s.visible = showSquint;
+  });
+
+  if (st.eyeDrops[0]?.visible) {
+    const pulse = 1 + Math.sin(time * 5.0) * 0.15;
+    st.eyeDrops.forEach((d) => d.scale.set(0.85 * pulse, 1.25 * pulse, 0.85 * pulse));
+  }
+
+  // Animate buzzing flies
+  st.pests.forEach((fly) => {
+    if (!fly.userData.alive) return;
+    fly.userData.angle += dt * fly.userData.speed;
+    const a = fly.userData.angle;
+    fly.position.set(
+      Math.cos(a) * fly.userData.radius,
+      fly.userData.height + Math.sin(time * 6 + a) * 0.08,
+      Math.sin(a) * fly.userData.radius + 0.18
+    );
+    fly.rotation.y = -a;
+    const flap = Math.sin(time * 42) * 0.7;
+    fly.userData.wings[0].rotation.z = flap;
+    fly.userData.wings[1].rotation.z = -flap;
+  });
+}
+
+/**
+ * Stylized low-poly NPC Customer (Granny, Kid, Office Worker, Chef).
+ */
+export function createCustomerModel(archetype) {
+  const root = new THREE.Group();
+  const s = archetype.scale || 1.0;
+
+  const skinMat = flatMat(archetype.skin);
+  const outfitMat = flatMat(archetype.outfit);
+  const accentMat = flatMat(archetype.accent);
+  const hairMat = flatMat(archetype.hair);
+  const eyeMat = flatMat(0x2a1f1b, 0.3);
+  const shoeMat = flatMat(0x523b31);
+
+  const body = new THREE.Group();
+  body.scale.setScalar(s);
+  root.add(body);
+
+  [-0.14, 0.14].forEach((x) => {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.45, 7), shoeMat);
+    leg.position.set(x, 0.24, 0);
+    body.add(leg);
+  });
+
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.72, 8), outfitMat);
+  torso.position.set(0, 0.78, 0);
+  body.add(torso);
+
+  if (archetype.id === 'office') {
+    const tie = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.36, 0.05), accentMat);
+    tie.position.set(0, 0.85, 0.29);
+    body.add(tie);
+  } else if (archetype.id === 'chef') {
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 6, 10), accentMat);
+    scarf.rotation.x = Math.PI * 0.5;
+    scarf.position.set(0, 1.11, 0);
+    body.add(scarf);
+  } else if (archetype.id === 'granny') {
+    const shawl = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.075, 6, 10), accentMat);
+    shawl.rotation.x = Math.PI * 0.5;
+    shawl.position.set(0, 1.04, 0);
+    body.add(shawl);
+  } else if (archetype.id === 'kid') {
+    const bib = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.05), accentMat);
+    bib.position.set(0, 0.9, 0.28);
+    body.add(bib);
+  }
+
+  [-0.36, 0.36].forEach((x) => {
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.068, 0.48, 6), outfitMat);
+    arm.position.set(x, 0.82, 0.04);
+    arm.rotation.z = x > 0 ? -0.22 : 0.22;
+    body.add(arm);
+
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 6, 6), skinMat);
+    hand.position.set(x * 1.14, 0.58, 0.05);
+    body.add(hand);
+  });
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.29, 10, 8), skinMat);
+  head.position.set(0, 1.38, 0);
+  body.add(head);
+
+  [-0.1, 0.1].forEach((x) => {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.036, 6, 5), eyeMat);
+    eye.position.set(x, 1.4, 0.255);
+    body.add(eye);
+  });
+
+  const blushMat = flatMat(0xf5a3a9, 0.9);
+  [-0.15, 0.15].forEach((x) => {
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.045, 5, 5), blushMat);
+    cheek.scale.set(1, 0.6, 0.5);
+    cheek.position.set(x, 1.33, 0.24);
+    body.add(cheek);
+  });
+
+  if (archetype.id === 'granny') {
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 7, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
+    hair.position.set(0, 1.41, -0.02);
+    body.add(hair);
+    const bun = new THREE.Mesh(new THREE.SphereGeometry(0.14, 7, 6), hairMat);
+    bun.position.set(0, 1.67, -0.14);
+    body.add(bun);
+  } else if (archetype.id === 'chef') {
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.27, 0.16, 10), flatMat(0xffffff));
+    brim.position.set(0, 1.66, 0);
+    body.add(brim);
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.28, 9, 7), flatMat(0xffffff));
+    puff.scale.set(1.05, 0.72, 1.05);
+    puff.position.set(0, 1.82, 0);
+    body.add(puff);
+  } else if (archetype.id === 'kid') {
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.305, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.5), accentMat);
+    cap.position.set(0, 1.43, 0);
+    body.add(cap);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.22), accentMat);
+    visor.position.set(0, 1.48, 0.26);
+    body.add(visor);
+  } else {
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.305, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
+    hair.position.set(0, 1.42, -0.02);
+    body.add(hair);
+  }
+
+  root.userData.body = body;
+  root.userData.walkPhase = 0;
+  setShadow(root, true, true);
+  return root;
+}
+
+/**
+ * Procedural 3D Grooming Tools.
+ */
+export function createToolModels() {
+  const spray = new THREE.Group();
+  const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.34, 8), flatMat(0x74d1b4));
+  bottle.position.y = 0.06;
+  spray.add(bottle);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.08, 0.1, 8), flatMat(0xffffff));
+  neck.position.y = 0.26;
+  spray.add(neck);
+  const nozzle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.08), flatMat(0xff9c7c));
+  nozzle.position.set(0.05, 0.31, 0);
+  spray.add(nozzle);
+  spray.rotation.z = 0.35;
+  spray.visible = false;
+
+  const dropper = new THREE.Group();
+  const glass = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.045, 0.022, 0.3, 8),
+    new THREE.MeshStandardMaterial({ color: 0xbdeeff, roughness: 0.15, transparent: true, opacity: 0.88 })
+  );
+  glass.position.y = 0.02;
+  dropper.add(glass);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 7), flatMat(0x5bb8e8));
+  bulb.scale.set(0.95, 1.25, 0.95);
+  bulb.position.y = 0.21;
+  dropper.add(bulb);
+  dropper.rotation.z = 0.45;
+  dropper.visible = false;
+
+  const brush = new THREE.Group();
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.08, 0.14), flatMat(0xf7b28a));
+  head.position.y = 0.14;
+  brush.add(head);
+  const bristles = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, 0.12), flatMat(0xfff1dc));
+  bristles.position.y = 0.07;
+  brush.add(bristles);
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.26, 7), flatMat(0xef8568));
+  handle.rotation.z = Math.PI * 0.5;
+  handle.position.set(-0.22, 0.14, 0);
+  brush.add(handle);
+  brush.visible = false;
+
+  const carrier = new THREE.Group();
+  const cBody = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.5, 0.58), flatMat(0x88cbe6));
+  cBody.position.y = 0.25;
+  carrier.add(cBody);
+  const cRoof = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.12, 0.62), flatMat(0xf7c59f));
+  cRoof.position.y = 0.52;
+  carrier.add(cRoof);
+  const cDoor = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.34, 0.36), flatMat(0x4a5568));
+  cDoor.position.set(0.39, 0.24, 0);
+  carrier.add(cDoor);
+  const cHandle = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.025, 6, 10, Math.PI), flatMat(0x523b31));
+  cHandle.position.y = 0.58;
+  carrier.add(cHandle);
+  carrier.visible = false;
+
+  return { spray, dropper, brush, carrier };
+}
